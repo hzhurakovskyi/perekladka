@@ -112,6 +112,15 @@ final class InputController: IMKInputController {
 
     // клавіша, де в українській крапка, в англійській дає «/». У кінці слова це завжди крапка.
     func endsWithSlashKey(_ keys: [KeyStroke]) -> Bool { keys.count > 1 && keys.last!.kc == 44 && !keys.last!.shift }
+    // символ перед словом (@, /, «) у буфері: автопереклад його не чіпає, бо це може бути і лапка, і команда.
+    // Перекинути його разом зі словом або самого можна подвійним Shift.
+    func altText(_ keys: [KeyStroke], from: Lang, to: Lang) -> String {
+        let lead = keys.prefix { !sh.en.isWordKey($0.kc) && !sh.uk.isWordKey($0.kc) }.count
+        return sh.layout(from).text(Array(keys.prefix(lead))) + sh.layout(to).text(Array(keys.dropFirst(lead)))
+    }
+    // символ, який у двох розкладках різний (@ і ", / і .): тримаю в буфері, щоб подвійний Shift міг його перекинути
+    func isFlippableSymbol(_ k: KeyStroke) -> Bool { sh.en.char(k) != sh.uk.char(k) }
+
     func dotFix(_ keys: [KeyStroke], _ lang: Lang, _ text: String) -> String {
         lang == .en && endsWithSlashKey(keys) && text.hasSuffix("/") ? String(text.dropLast()) + "." : text
     }
@@ -152,7 +161,7 @@ final class InputController: IMKInputController {
             let wasForced = forced; forced = false
             if kc != 49 || wasForced { return false } // Enter і Tab не чіпаю: перенос і відправка важливіші
             let from = sh.mode, to: Lang = from == .en ? .uk : .en
-            let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, sh.layout(to).text(keys))
+            let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, altText(keys, from: from, to: to))
             let tainted = isTainted(keys)
             defer { // слово лишилось англійським і закінчилось на «/»: це крапка
                 if sh.mode == .en, from == .en, lastFix?.showingAlt != true, endsWithSlashKey(keys) { retype(c, erase: 2, ". ") }
@@ -175,14 +184,14 @@ final class InputController: IMKInputController {
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
         if slashAsDot(k) { wordEnd = 0; c.insertText(".", replacementRange: NOWHERE); return true }
         wordEnd = 0
-        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) {
+        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
             buf.append(k)
         } else if !buf.isEmpty {
             // кома, дужка, цифра одразу після слова: слово закінчилось, вирішую його так само, як на пробілі
             let keys = buf; buf = []
             let wasForced = forced; forced = false
             let from = sh.mode, to: Lang = from == .en ? .uk : .en
-            let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, sh.layout(to).text(keys))
+            let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, altText(keys, from: from, to: to))
             let tainted = isTainted(keys)
             if !wasForced, !tainted, autoOn(c) && sh.decider.wrong(typed: typed, alt: alt, from: from, to: to) {
                 sh.mode = to
@@ -288,7 +297,7 @@ final class InputController: IMKInputController {
     func commitWord(_ c: IMKTextInput, decide: Bool = true) -> String {
         guard !buf.isEmpty else { return "" }
         let from = sh.mode, to: Lang = from == .en ? .uk : .en
-        let typed = sh.layout(from).text(buf), alt = dotFix(buf, to, sh.layout(to).text(buf))
+        let typed = sh.layout(from).text(buf), alt = dotFix(buf, to, altText(buf, from: from, to: to))
         var out = dotFix(buf, from, typed)
         lastFix = nil
         let tainted = isTainted(buf)
@@ -394,12 +403,12 @@ final class InputController: IMKInputController {
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
         if slashAsDot(k) { wordEnd = 0; c.insertText(".", replacementRange: NSRange(location: NSNotFound, length: 0)); return true }
         wordEnd = 0
-        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) {
+        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
             buf.append(k)
             showMarked(c)
             return true
         }
-        // цифри й розділові поза словом: як у поточній мові
+        // цифри й розділові поза словом, однакові в обох розкладках: як є
         commitWord(c)
         c.insertText(sh.layout(sh.mode).char(k), replacementRange: NSRange(location: NSNotFound, length: 0))
         return true

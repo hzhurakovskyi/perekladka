@@ -151,6 +151,21 @@ expect("Enter після слова", f.text, "тепер⏎ний ")
 // 9. Enter одразу після терміна
 (c, f) = fresh(.uk); type(c, f, "глянь ", as: uk); type(c, f, "jira⏎", as: en)
 expect("Enter одразу після терміна", f.text, TERM ? "глянь ошкф⏎" : "глянь jira⏎")
+// 11. Символ команди в чужій розкладці: подвійний Shift перекидає його, винятків не додає
+(c, f) = fresh(.uk); type(c, f, "@", as: en); shiftTap(c, f); shiftTap(c, f); type(c, f, "amber ", as: en)
+expect("собачка подвійним Shift", f.text, "@amber ")
+expect("без винятків", Shared.s.decider.ignore.isEmpty ? "нема" : "є", "нема")
+(c, f) = fresh(.uk); type(c, f, "/", as: en); shiftTap(c, f); shiftTap(c, f); type(c, f, "help ", as: en)
+expect("слеш подвійним Shift", f.text, "/help ")
+(c, f) = fresh(.uk); type(c, f, "/", as: en); type(c, f, "help", as: en); shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
+expect("слеш разом зі словом", f.text, "/help ")
+(c, f) = fresh(.en); type(c, f, "/", as: en); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
+expect("туди-назад символ", f.text, "/ ")
+// 12. Символ без Shift лишається як набраний, і слово за ним перекладається як раніше
+(c, f) = fresh(.uk); type(c, f, "\"", as: uk); type(c, f, "jira ", as: en)
+expect("лапка перед терміном", f.text, "\"jira ")
+(c, f) = fresh(.uk); type(c, f, "\" 5", as: uk); press(c, f, 49)
+expect("символ і цифра", f.text, "\" 5 ")
 // 10. Термін і назад в українську в одному реченні
 (c, f) = fresh(.uk); type(c, f, "залий ", as: uk); type(c, f, "hotfix ", as: en); type(c, f, "на прод ", as: uk)
 expect("туди й назад", f.text, "залий hotfix на прод ")
