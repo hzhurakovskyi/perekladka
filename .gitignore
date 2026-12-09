@@ -2,3 +2,5 @@ build/
 Lexicon/private/
 .DS_Store
 *.pkg
+__pycache__/
+.idea/

@@ -1,7 +1,9 @@
 #!/bin/bash
 # Збирає мову вводу Перекладка і ставить у ~/Library/Input Methods.  ./build.sh [--no-install] [--public]
+# На Linux ставить рушій IBus: див. linux/install.sh
 set -euo pipefail
 cd "$(dirname "$0")"
+[ "$(uname -s)" = Linux ] && exec linux/install.sh "$@"
 APP=build/Perekladka.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # словник: особистий (Lexicon/private, збирається з твоїх текстів, у git не йде) або публічний
