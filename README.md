@@ -1,6 +1,6 @@
 # Перекладка
 
-Мова вводу для macOS, з якою не треба перемикати розкладку між українською та англійською.
+Мова вводу для macOS і Linux (IBus), з якою не треба перемикати розкладку між українською та англійською.
 Пишеш як звик, а слово, набране не в тій розкладці, на пробілі саме стає правильним:
 `ghbdsn` → `привіт`, `ошкф` → `jira`. Терміни англійською посеред українського речення
 набираються без жодного перемикання.
@@ -8,7 +8,7 @@
 Безкоштовно, без доступу до Accessibility і без перехоплення клавіатури: це звичайна мова вводу
 macOS, як системні українська чи японська. У полях пароля macOS її вимикає сам.
 
-## Встановлення
+## Встановлення на macOS
 
 1. Скачай `Perekladka-x.y.z.pkg` з [Releases](../../releases).
 2. Відкрий його. macOS скаже, що розробник невідомий: System Settings → Privacy & Security →
@@ -18,6 +18,27 @@ macOS, як системні українська чи японська. У по
 
 Перекладка рахує, що ти друкуєш українську на розкладці **Ukrainian – PC**. Якщо звик до
 звичайної **Ukrainian**, перемкни в меню Перекладки: «Українська розкладка».
+
+## Встановлення на Linux
+
+Працює як рушій IBus (Ubuntu, Fedora, Debian з GNOME, а також будь-де, де IBus — метод вводу).
+
+1. Скачай `perekladka_x.y.z_all.deb` з [Releases](../../releases) і постав:
+   `sudo apt install ./perekladka_x.y.z_all.deb`. Або з коду: `./build.sh` (на Linux він запускає
+   `linux/install.sh`, той сам доставить пакети й попросить sudo).
+2. `ibus restart` (або перелогінься).
+3. Settings → Keyboard → Input Sources → «+» → Ukrainian → **Перекладка**.
+   `./build.sh --enable` додає її туди сам.
+4. Вибери Перекладку в індикаторі мови на панелі (`Аa`). Меню — там само.
+
+Українську рахує на розкладці xkb **ua**; у меню можна вибрати `ua(winkeys)` чи `ua(macOS)`.
+Перевірка слів — hunspell (`hunspell-uk`, `hunspell-en-us`), налаштування й винятки в
+`~/.config/perekladka`. У полях пароля Перекладка не втручається.
+
+Відмінності від macOS: «не перекладати в цій апці» видно лише там, де IBus знає назву апки (X11 і
+GTK з модулем ibus); у GNOME на Wayland усі вікна приходять від імені gnome-shell, і пункту нема.
+Терміналом вважається поле, яке саме каже про це IBus (VTE: GNOME Terminal, Ptyxis, Tilix…), відомі
+емулятори за назвою, і поля без підтримки підкресленого тексту.
 
 ## Як користуватись
 
@@ -34,7 +55,7 @@ macOS, як системні українська чи японська. У по
 
 ## Як вона вирішує
 
-Слово перевіряється вбудованим спелчекером macOS для обох мов плюс невеликим списком робочого
+Слово перевіряється вбудованим спелчекером macOS (на Linux — hunspell) для обох мов плюс невеликим списком робочого
 сленгу (`tools/slang`). Якщо в поточній розкладці слова не існує, а в іншій існує, воно
 перекладається. Для слів, яких нема ніде, порівнюється, на яку мову більше схожі буквосполучення.
 
@@ -42,7 +63,7 @@ macOS, як системні українська чи японська. У по
 
 ```
 python3 tools/build_lexicon.py ~/Notes   # → Lexicon/private, у git не йде
-./build.sh                               # збирає і ставить у ~/Library/Input Methods
+./build.sh                               # збирає і ставить (macOS: ~/Library/Input Methods, Linux: IBus)
 ```
 
 ## Збірка
@@ -55,7 +76,17 @@ swiftc -framework InputMethodKit Sources/Core.swift Sources/InputController.swif
 PEREKLADKA_LEXICON=Lexicon/public PEREKLADKA_SUPPORT=$(mktemp -d) /tmp/flow
 ```
 
+Linux: потрібні `python3-gi`, `gir1.2-ibus-1.0`, `libxkbcommon0`, `libenchant-2-2` і hunspell-словники.
+`./build.sh` ставить, `./linux/make_deb.sh 0.1.0` збирає `.deb`. Тести:
+
+```
+python3 linux/tests/flow.py       # сценарії набору на фейковому полі
+python3 linux/tests/selftest.py   # рішення на словниках
+```
+
 ## Видалення
 
 Прибери Перекладку з Input Sources і видали `/Library/Input Methods/Perekladka.app`
 (або `~/Library/Input Methods/Perekladka.app`, якщо ставив з коду).
+
+Linux: `sudo apt remove perekladka`, або `linux/install.sh --uninstall`, якщо ставив з коду.

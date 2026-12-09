@@ -1,0 +1,2 @@
+# Терміни, яких нема в hunspell en_US, хоча спелчекер macOS їх знає. Лише для Linux.
+hotfix hotfixes rebase rebased rebasing changelog codebase dev devs config configs async auth middleware namespace localhost signup dropdown tooltip navbar bugfix bugfixes subtask subtasks onboarding offboarding microservice microservices kubectl npm pytest iframe
