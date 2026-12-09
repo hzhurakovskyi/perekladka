@@ -2,6 +2,7 @@
 # Збирає .deb для людей: публічний словник, установка в /usr/share/perekladka.
 # linux/make_deb.sh 0.1.0  →  build/perekladka_0.1.0_all.deb
 set -euo pipefail
+umask 022
 cd "$(dirname "$0")/.."
 VER="${1:-0.1.0}"
 ROOT=build/deb
