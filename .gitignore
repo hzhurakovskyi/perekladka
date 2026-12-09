@@ -1,0 +1,4 @@
+build/
+Lexicon/private/
+.DS_Store
+*.pkg

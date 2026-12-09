@@ -1,0 +1,7 @@
+# Робочі терміни, яких нема в системному спелчекері або які він знає лише з великої.
+jira github gitlab bitbucket slack confluence notion figma miro trello asana linear
+docker kubernetes devops devsecops frontend backend fullstack api apis ui ux pr prs mr qa sre ci cd
+saas paas json yaml sql postgres mysql redis kafka nginx linux macos ios android
+chatgpt claude openai llm llms gpt okr okrs kpi kpis mvp poc sdk cli url urls http https ssh vpn
+oauth sso aws gcp azure terraform ansible grafana sentry webhook webhooks repo repos todo
+ok asap eta fyi btw lgtm wip tbd

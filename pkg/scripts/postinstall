@@ -1,0 +1,8 @@
+#!/bin/bash
+# Після встановлення в /Library/Input Methods реєструю мову вводу для того, хто сидить за маком.
+APP="/Library/Input Methods/Perekladka.app"
+USER_ID=$(stat -f %u /dev/console)
+USER_NAME=$(stat -f %Su /dev/console)
+pkill -x Perekladka 2>/dev/null || true
+launchctl asuser "$USER_ID" sudo -u "$USER_NAME" "$APP/Contents/MacOS/Perekladka" --register || true
+exit 0

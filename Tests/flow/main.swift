@@ -1,0 +1,158 @@
+// Прогін логіки мови вводу на фейковому полі: клавіші -> що опинилось у тексті.
+import AppKit
+import InputMethodKit
+
+final class Field: NSObject, IMKTextInput {
+    var text = "", marked = ""
+    func insertText(_ s: Any!, replacementRange r: NSRange) {
+        let str = (s as? NSAttributedString)?.string ?? (s as? String) ?? ""
+        marked = ""
+        if r.location != NSNotFound { let ns = text as NSString; text = ns.replacingCharacters(in: r, with: str); return }
+        for ch in str { if ch == "\u{7f}" { if !text.isEmpty { text.removeLast() } } else { text.append(ch) } }
+    }
+    func unhandled(_ kc: UInt16) {
+        switch kc { case 49: text += " "; case 51: if !text.isEmpty { text.removeLast() }; case 36: text += "⏎"; default: break }
+    }
+    func setMarkedText(_ s: Any!, selectionRange: NSRange, replacementRange: NSRange) { marked = (s as? NSAttributedString)?.string ?? (s as? String) ?? "" }
+    func selectedRange() -> NSRange { NSRange(location: (text as NSString).length, length: 0) }
+    func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+    func attributedSubstring(from range: NSRange) -> NSAttributedString! { nil }
+    func length() -> Int { (text as NSString).length }
+    func characterIndex(for point: NSPoint, tracking mappingMode: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
+    func attributes(forCharacterIndex index: Int, lineHeightRectangle: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! { [:] }
+    func validAttributesForMarkedText() -> [Any]! { [] }
+    func overrideKeyboard(withKeyboardNamed n: String!) {}
+    func selectMode(_ m: String!) {}
+    func supportsUnicode() -> Bool { true }
+    func bundleIdentifier() -> String! { "test" }
+    func windowLevel() -> CGWindowLevel { 0 }
+    func supportsProperty(_ p: TSMDocumentPropertyTag) -> Bool { false }
+    func uniqueClientIdentifierString() -> String! { "t" }
+    func string(from range: NSRange, actualRange: NSRangePointer!) -> String! { (text as NSString).substring(with: range) }
+    func firstRect(forCharacterRange aRange: NSRange, actualRange: NSRangePointer!) -> NSRect { .zero }
+}
+
+let en = Shared.s.en; var uk: Layout { Shared.s.uk }
+func key(_ kc: UInt16, shift: Bool = false) -> NSEvent {
+    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [], timestamp: 0, windowNumber: 0, context: nil,
+                     characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: kc)!
+}
+func press(_ c: InputController, _ f: Field, _ kc: UInt16, shift: Bool = false) {
+    if !c.handle(key(kc, shift: shift), client: f) { f.unhandled(kc) }
+    c.outbox.flush(f)
+}
+func shiftTap(_ c: InputController, _ f: Field) {
+    for flags: NSEvent.ModifierFlags in [.shift, []] {
+        let e = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)
+        _ = c.handle(e ?? NSEvent(), client: f)
+    }
+    c.outbox.flush(f)
+}
+// тисне клавіші, на яких <text> лежить у розкладці <lay>; що вийде, вирішує мова вводу
+func type(_ c: InputController, _ f: Field, _ text: String, as lay: Layout) {
+    for ch in text {
+        if ch == " " { press(c, f, 49); continue }
+        if ch == "⏎" { press(c, f, 36); continue }
+        guard let k = lay.keys(for: String(ch))?.first else { fatalError("нема клавіші для \(ch)") }
+        press(c, f, k.kc, shift: k.shift)
+    }
+}
+var fails = 0
+func expect(_ name: String, _ got: String, _ want: String) {
+    print(got == want ? "ок  " : "БРАК", name, "→", "«\(got)»", got == want ? "" : "(чекала «\(want)»)")
+    if got != want { fails += 1 }
+}
+var TERM = false
+func fresh(_ mode: Lang) -> (InputController, Field) {
+    Shared.s.mode = mode; Shared.s.decider.ignore = []
+    let f = Field()
+    let c = InputController(server: nil, delegate: nil, client: nil)!
+    c.terminalOverride = TERM; c.outbox.hold = true
+    return (c, f)
+}
+
+for t in [false, true] {
+    TERM = t; print(t ? "--- термінал" : "--- звичайна апка")
+// 1. Пише українською, термін англійською без перемикання (пальці в укр розкладці набирають jira як "огкф")
+var (c, f) = fresh(.uk)
+type(c, f, "глянь ", as: uk); type(c, f, "jira ", as: en); type(c, f, "pr ", as: en); type(c, f, "будь ласка ", as: uk)
+expect("укр речення з Jira і PR набраними в укр", f.text, "глянь jira pr будь ласка ")
+// 2. Забув перемкнути з англійської: українські слова набрані латиницею
+(c, f) = fresh(.en); type(c, f, "привіт треба деплой ", as: uk)
+expect("укр слова в англ режимі", f.text, "привіт треба деплой ")
+// 3. Звичайний англ текст не чіпає
+(c, f) = fresh(.en); type(c, f, "merge the release branch ", as: en)
+expect("англ текст", f.text, "merge the release branch ")
+// 4. Звичайний укр текст не чіпає
+(c, f) = fresh(.uk); type(c, f, "зроби мені звіт на завтра ", as: uk)
+expect("укр текст", f.text, "зроби мені звіт на завтра ")
+// 5. Підкреслене слово під час набору
+(c, f) = fresh(.uk); type(c, f, "при", as: uk)
+expect("під час набору", TERM ? f.text : f.marked, "при")
+// 6. Backspace одразу після виправлення відкочує
+(c, f) = fresh(.uk); type(c, f, "jira ", as: en); shiftTap(c, f); shiftTap(c, f)
+expect("відкат подвійним Shift", f.text, "ошкф ")
+// 6б. Backspace після виправлення стирає пробіл, і можна ставити крапку
+(c, f) = fresh(.uk); type(c, f, "глянь ", as: uk); type(c, f, "jira ", as: en); press(c, f, 51); press(c, f, 44)
+expect("пробіл геть, крапка", f.text, "глянь jira.")
+// 6в. Стер пробіл і тоді передумав: подвійний Shift усе ще відкочує
+(c, f) = fresh(.uk); type(c, f, "jira ", as: en); press(c, f, 51); shiftTap(c, f); shiftTap(c, f)
+expect("відкат після стертого пробілу", f.text, "ошкф")
+// 6г. Ще раз подвійний Shift: назад переклад і виняток зникає
+(c, f) = fresh(.uk); type(c, f, "jira ", as: en); shiftTap(c, f); shiftTap(c, f)
+expect("після відкату виняток є", Shared.s.decider.ignore.contains("ошкф") ? "є" : "нема", "є")
+shiftTap(c, f); shiftTap(c, f)
+expect("назад переклад", f.text, "jira ")
+expect("виняток прибрано", Shared.s.decider.ignore.contains("ошкф") ? "є" : "нема", "нема")
+// 6д. Те саме після стертого пробілу
+(c, f) = fresh(.uk); type(c, f, "jira ", as: en); press(c, f, 51); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f)
+expect("туди-назад без пробілу", f.text, "jira")
+// 6е. Слово у винятках: не перекладає, але подвійний Shift перекладає і прибирає виняток
+(c, f) = fresh(.uk); Shared.s.decider.ignore = ["ошкф"]; type(c, f, "jira ", as: en)
+expect("виняток не перекладає", f.text, "ошкф ")
+shiftTap(c, f); shiftTap(c, f)
+expect("Shift перекладає виняток", f.text, "jira ")
+expect("і прибирає його", Shared.s.decider.ignore.contains("ошкф") ? "є" : "нема", "нема")
+// 6ж. Кома одразу після слова в чужій розкладці (норм, набране як yjhv?)
+(c, f) = fresh(.en); type(c, f, "норм, ", as: uk)
+expect("кома після слова", f.text, "норм, ")
+// 6з. Крапка: англійське слово і клавіша, де в укр крапка
+(c, f) = fresh(.uk); type(c, f, "глянь ", as: uk); type(c, f, "jira", as: en); type(c, f, ". ", as: uk)
+expect("jira з крапкою", f.text, "глянь jira. ")
+(c, f) = fresh(.en); type(c, f, "merge", as: en); type(c, f, ". ", as: uk)
+expect("англ слово з крапкою", f.text, "merge. ")
+(c, f) = fresh(.en); type(c, f, "привіт. ", as: uk)
+expect("укр слово з крапкою в англ режимі", f.text, "привіт. ")
+(c, f) = fresh(.en); type(c, f, "and/or ", as: en)
+expect("слеш усередині не чіпаю", f.text, "and/or ")
+// 6и. Вимкнений автопереклад нічого не перекладає
+(c, f) = fresh(.uk); Shared.s.enabled = false; type(c, f, "jira ", as: en); Shared.s.enabled = true
+expect("вимкнено", f.text, "ошкф ")
+// 6к. Апка у винятках: не перекладає
+(c, f) = fresh(.uk); Shared.s.settings.excludedApps = ["test"]; type(c, f, "jira ", as: en); Shared.s.settings.excludedApps = []
+expect("апка у винятках", f.text, "ошкф ")
+// 6л. Лічильник і останні виправлення
+Shared.s.recent = []; let before = Shared.s.fixedToday
+(c, f) = fresh(.uk); type(c, f, "jira ", as: en)
+expect("лічильник +1", "\(Shared.s.fixedToday - before)", "1")
+expect("останнє виправлення", Shared.s.recent.first.map { "\($0.orig)→\($0.alt)" } ?? "-", "ошкф→jira")
+// 6м. Звичайна українська розкладка (не PC)
+Shared.s.setUkLayout("com.apple.keylayout.Ukrainian")
+(c, f) = fresh(.en); type(c, f, "привіт ", as: Shared.s.uk)
+expect("розкладка Ukrainian", f.text, "привіт ")
+Shared.s.setUkLayout(UK_ID)
+// 7. Подвійний Shift перекидає поточне слово
+(c, f) = fresh(.uk); type(c, f, "xyz", as: en)  // у режимі uk показується як кирилиця
+shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
+expect("подвійний Shift", f.text, "xyz ")
+// 8. Enter після слова не губиться
+(c, f) = fresh(.uk); type(c, f, "тепер⏎ний ", as: uk)
+expect("Enter після слова", f.text, "тепер⏎ний ")
+// 9. Enter одразу після терміна
+(c, f) = fresh(.uk); type(c, f, "глянь ", as: uk); type(c, f, "jira⏎", as: en)
+expect("Enter одразу після терміна", f.text, TERM ? "глянь ошкф⏎" : "глянь jira⏎")
+// 10. Термін і назад в українську в одному реченні
+(c, f) = fresh(.uk); type(c, f, "залий ", as: uk); type(c, f, "hotfix ", as: en); type(c, f, "на прод ", as: uk)
+expect("туди й назад", f.text, "залий hotfix на прод ")
+}
+exit(fails == 0 ? 0 : 1)
