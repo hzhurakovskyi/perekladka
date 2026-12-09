@@ -242,6 +242,18 @@ for MODE in ("app", "term", "nopreedit"):
     type_(c, f, "jira ", en)
     expect("ручний виняток", f.text, "ошкф ")
     sh.clear_ignore()
+    # 16. Символ у чужій розкладці: подвійний Shift перекидає його, винятків не додає
+    c, f = fresh(Lang.uk); type_(c, f, "@", en); double_shift(c, f); type_(c, f, "amber ", en)
+    expect("собачка подвійним Shift", f.text, "@amber ")
+    expect("без винятків", "нема" if not sh.decider.ignore else "є", "нема")
+    c, f = fresh(Lang.uk); type_(c, f, "/", en); double_shift(c, f); type_(c, f, "help ", en)
+    expect("слеш подвійним Shift", f.text, "/help ")
+    c, f = fresh(Lang.uk); type_(c, f, "/help", en); double_shift(c, f); press(c, f, KEY_SPACE)
+    expect("слеш разом зі словом", f.text, "/help ")
+    c, f = fresh(Lang.en); type_(c, f, "/", en); double_shift(c, f); double_shift(c, f); press(c, f, KEY_SPACE)
+    expect("туди-назад символ", f.text, "/ ")
+    c, f = fresh(Lang.uk); type_(c, f, '" 5', sh.uk); press(c, f, KEY_SPACE)
+    expect("символ і цифра", f.text, '" 5 ')
 
 # 15. Caps Lock і Shift разом дають малі літери, як заведено в xkb
 h = en.keys("h")[0]
