@@ -219,11 +219,14 @@ for MODE in ("app", "term", "nopreedit"):
     for mode, lay, text in [(Lang.en, "uk", "привіт, як справи? "), (Lang.uk, "en", "hello, how are you? "),
                             (Lang.en, "uk", "зроби так: спочатку деплой; потім реліз. "),
                             (Lang.uk, "en", "note: first deploy; then release. "),
-                            (Lang.en, "uk", "чому? бо так! "), (Lang.uk, "en", "wait... what? "),
-                            # знак перед словом теж переходить у мову слова
-                            (Lang.en, "uk", '"привіт" '), (Lang.uk, "en", "@jira ")]:
+                            (Lang.en, "uk", "чому? бо так! "), (Lang.uk, "en", "wait... what? ")]:
         c, f = fresh(mode); type_(c, f, text, sh.uk if lay == "uk" else en)
         expect(f"розділові: {text.strip()}", f.text, text)
+    # знак перед словом автопереклад лишає як набраний, слово за ним перекладає
+    c, f = fresh(Lang.uk); type_(c, f, '"', sh.uk); type_(c, f, "jira ", en)
+    expect("лапка перед терміном", f.text, '"jira ')
+    c, f = fresh(Lang.en); type_(c, f, '"привіт" ', sh.uk)
+    expect("знак перед словом як набраний", f.text, '@привіт" ')
 
     # 12. Ctrl після ручного перекидання не вимикає переклад наступного слова
     c, f = fresh(Lang.uk); type_(c, f, "xyz", en); double_shift(c, f)

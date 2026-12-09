@@ -297,8 +297,8 @@ class Controller:
     def is_word_key(self, kc):
         return self.sh.en.is_word_key(kc) or self.sh.uk.is_word_key(kc)
 
-    # знак перед словом, різний у двох розкладках («"» і «@», «№» і «#»): тримаю його разом зі словом,
-    # щоб після рішення про мову слова він став знаком тієї ж мови
+    # знак перед словом, різний у двох розкладках («"» і «@», «/» і «.»): тримаю його разом зі словом,
+    # щоб подвійний Shift міг перекинути його сам або разом зі словом
     def is_lead_symbol(self, k):
         if any(self.is_word_key(x.kc) for x in self.buf):
             return False
@@ -309,6 +309,13 @@ class Controller:
     def is_boundary_symbol(self, k):
         a, b = self.sh.en.char(k), self.sh.uk.char(k)
         return not a[:1].isalpha() and not b[:1].isalpha() and a not in ("-", "'", "ʼ") and a not in (".", "/")
+
+    # автопереклад лишає знак перед словом як набраний: це може бути і лапка, і @ чи / команди
+    def alt_text(self, keys, frm, to):
+        lead = 0
+        while lead < len(keys) and not self.is_word_key(keys[lead].kc):
+            lead += 1
+        return self.sh.layout(frm).text(keys[:lead]) + self.sh.layout(to).text(keys[lead:])
 
     def _make_fix(self, typed, alt, frm, to, trailing, showing_alt):
         return Fix(alt, typed, Decider.core(typed) or typed.lower(), frm, to, trailing, showing_alt)
@@ -351,7 +358,7 @@ class Controller:
             frm = sh.mode
             to = frm.other
             typed = sh.layout(frm).text(keys)
-            alt = self.dot_fix(keys, to, sh.layout(to).text(keys))
+            alt = self.dot_fix(keys, to, self.alt_text(keys, frm, to))
             tainted = self.is_tainted(keys)
             if not tainted and self.auto_on(c) and sh.decider.ignored_fix(typed, alt, frm, to):
                 # слово у винятках: лишаю як є, але подвійний Shift перекладе його і прибере виняток
@@ -387,7 +394,7 @@ class Controller:
             frm = sh.mode
             to = frm.other
             typed = sh.layout(frm).text(keys)
-            alt = self.dot_fix(keys, to, sh.layout(to).text(keys))
+            alt = self.dot_fix(keys, to, self.alt_text(keys, frm, to))
             if not was_forced and not self.is_tainted(keys) and self.auto_on(c) \
                     and sh.decider.wrong(typed, alt, frm, to):
                 sh.mode = to
@@ -422,7 +429,7 @@ class Controller:
         frm = sh.mode
         to = frm.other
         typed = sh.layout(frm).text(self.buf)
-        alt = self.dot_fix(self.buf, to, sh.layout(to).text(self.buf))
+        alt = self.dot_fix(self.buf, to, self.alt_text(self.buf, frm, to))
         out = self.dot_fix(self.buf, frm, typed)
         self.last_fix = None
         ok = decide and not self.forced and not self.is_tainted(self.buf) and self.auto_on(c)
