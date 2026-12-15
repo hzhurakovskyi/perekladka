@@ -200,7 +200,7 @@ final class InputController: IMKInputController {
                 return consumed
             }
             guard !tainted, autoOn(c) && sh.decider.wrong(typed: typed, alt: alt, from: from, to: to) else {
-                if !endsWithSlashKey(keys) { lastFix = plainFix(keys, from: from, trailing: true) }
+                lastFix = plainFix(keys, from: from, trailing: true)
                 return consumed
             }
             sh.mode = to
@@ -211,7 +211,7 @@ final class InputController: IMKInputController {
         default: break
         }
         lastFix = nil
-        guard kc <= 50 else { buf = []; return false }
+        guard kc <= 50 else { outbox.flush(c); buf = []; return false } // стрілка не має обігнати недописане стирання
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
         if slashAsDot(k) { wordEnd = 0; emit(c, "."); return true }
         wordEnd = 0
@@ -422,6 +422,7 @@ final class InputController: IMKInputController {
             backspaceFix()
             return false
         case 49: // space
+            if buf.isEmpty { lastFix = nil } // другий пробіл: подвійний Shift уже не знає, де слово
             wordEnd = buf.isEmpty ? 0 : 1
             commitWord(c)
             c.insertText(" ", replacementRange: NSRange(location: NSNotFound, length: 0))
