@@ -22,7 +22,8 @@ final class Field: NSObject, IMKTextInput {
         switch kc { case 49: put(" "); case 51: put("\u{7f}"); case 36: put("⏎"); default: break }
     }
     func setMarkedText(_ s: Any!, selectionRange: NSRange, replacementRange: NSRange) { marked = (s as? NSAttributedString)?.string ?? (s as? String) ?? "" }
-    func selectedRange() -> NSRange { NSRange(location: (text as NSString).length, length: 0) }
+    var cursor: Int? = nil // клік: курсор не в кінці
+    func selectedRange() -> NSRange { NSRange(location: cursor ?? (text as NSString).length, length: 0) }
     func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
     func attributedSubstring(from range: NSRange) -> NSAttributedString! { nil }
     func length() -> Int { (text as NSString).length }
@@ -263,6 +264,16 @@ ss(c, f); expect("К12 назад", f.text, "jira "); expect("К12 винято�
 (c, f) = fresh(.uk); Shared.s.decider.ignore = ["ошкф"]; type(c, f, "jira ", as: en); ss(c, f); expect("К23 виняток перекладається", f.text, "jira "); expect("К23 виняток прибрано", ign("ошкф"), "нема")
 (c, f) = fresh(.uk); type(c, f, "@", as: en); ss(c, f); type(c, f, "amber ", as: en); expect("К24 собачка", f.text, "@amber ")
 (c, f) = fresh(.uk); type(c, f, "слово ", as: uk); press(c, f, 123); ss(c, f); expect("К25 після стрілки текст не чіпаю", f.text, "слово ")
+(c, f) = fresh(.uk); type(c, f, "jira ", as: en); bs(c, f); type(c, f, "s", as: en); type(c, f, ".", as: uk); ss(c, f); press(c, f, 49)
+expect("К26 дописане слово з символом", f.text, "jiras. ")
+if !TERM { // у терміналі клік не видно: це межа моделі
+(c, f) = fresh(.uk); type(c, f, "слово інше ", as: uk); f.cursor = 6; ss(c, f); expect("К27 клік: чужий текст не чіпаю", f.text, "слово інше ")
+f.cursor = nil; type(c, f, "jira ", as: en); expect("К27 після кліку мова перемкнулась, слово вирішую як завжди", f.text, "слово інше jira ")
+}
+(c, f) = fresh(.uk); type(c, f, "MX-123 ", as: en); expect("К28 MX-123 сама не чіпаю", f.text, "MX-123 ")
+(c, f) = fresh(.en); type(c, f, "and/or", as: en); ss(c, f); press(c, f, 49); expect("К29 a/b вручну в наборі", f.text, "фтв.щк ")
+(c, f) = fresh(.uk); type(c, f, "слово 5 ", as: uk); ss(c, f); expect("К30 цифру ⇧⇧ не чіпає", f.text, "слово 5 ")
+(c, f) = fresh(.uk); type(c, f, "jira", as: en); press(c, f, 48); ss(c, f); expect("К31 після Tab текст не чіпаю", f.text, TERM ? "ошкф" : "jira")
 // 10. Термін і назад в українську в одному реченні
 (c, f) = fresh(.uk); type(c, f, "залий ", as: uk); type(c, f, "hotfix ", as: en); type(c, f, "на прод ", as: uk)
 expect("туди й назад", f.text, "залий hotfix на прод ")

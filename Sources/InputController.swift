@@ -112,7 +112,7 @@ final class InputController: IMKInputController {
         var showingAlt: Bool
         var auto: Bool              // слово вирішувала я: відкат пише виняток, повернення прибирає
         var word: String            // ключ винятку
-        var flippable = true        // MX-123, a/b: такого не перекидаю
+        var flippable = true        // символи, однакові в обох розкладках (цифри, дужки): перекидати нічого
         var shown: String { showingAlt ? alt : orig }
     }
     var trail: [Piece] = []
@@ -194,8 +194,7 @@ final class InputController: IMKInputController {
         let to = other(from)
         let typed = sh.layout(from).text(keys)
         return Piece(kind: .word, keys: keys, orig: dotFix(keys, from, typed), alt: dotFix(keys, to, altText(keys, from: from, to: to, closing: closing)),
-                     from: from, to: to, showingAlt: showingAlt, auto: auto, word: Decider.core(typed) ?? typed.lowercased(),
-                     flippable: !isTainted(keys))
+                     from: from, to: to, showingAlt: showingAlt, auto: auto, word: Decider.core(typed) ?? typed.lowercased())
     }
 
     // закрити набране: вирішити мову (якщо можна) і віддати шматок. sh.mode міняє лише автопереклад.
@@ -209,7 +208,7 @@ final class InputController: IMKInputController {
         if !keys.contains(where: isWord) { return symbolPiece(keys, lang: from) }
         if !auto || forced || bufLang != nil { return wordPiece(keys, from: from, closing: closing, showingAlt: false, auto: false) }
         var p = wordPiece(keys, from: from, closing: closing, showingAlt: false, auto: false)
-        guard p.flippable, autoOn(c) else { return p }
+        guard !isTainted(keys), autoOn(c) else { return p } // MX-123, a/b: сама не перекладаю, вручну можна
         if sh.decider.wrong(typed: sh.layout(from).text(keys), alt: p.alt, from: from, to: p.to) {
             p.showingAlt = true; p.auto = true; sh.mode = p.to
             sh.recordFix(orig: p.orig, alt: p.alt, word: p.word)
@@ -247,7 +246,7 @@ final class InputController: IMKInputController {
         let lang = p.showingAlt ? p.to : p.from
         p.orig = String(p.shown.dropLast()); p.alt = sh.layout(other(lang)).text(p.keys)
         p.from = lang; p.to = other(lang); p.showingAlt = false; p.auto = false
-        if p.kind == .word { p.word = Decider.core(p.orig) ?? p.orig.lowercased(); p.flippable = !isTainted(p.keys) } else { p.flippable = p.orig != p.alt }
+        if p.kind == .word { p.word = Decider.core(p.orig) ?? p.orig.lowercased() } else { p.flippable = p.orig != p.alt }
         trail.append(p)
     }
     // перша літера одразу після слова (стерли пробіл чи кінець): дописую до нього
@@ -342,12 +341,12 @@ final class InputController: IMKInputController {
         }
         let n = symbolTail()
         if n > 0 { // слово з символом у кінці: слово вирішую як на межі, перекидаю тільки символ
-            let all = buf, syms = Array(buf.suffix(n)), symLang = cur
+            let onScreen = (glue?.shown.count ?? 0) + buf.count, syms = Array(buf.suffix(n)), symLang = cur
             buf.removeLast(n)
             let p = decide(buf, c, auto: true)
             resetBuf(); push(p)
             buf = syms; forced = true; bufLang = other(symLang)
-            retype(c, erase: all.count, p.shown + sh.layout(cur).text(syms))
+            retype(c, erase: onScreen, p.shown + sh.layout(cur).text(syms))
             return
         }
         if glue != nil { // дописане слово перекидаю цілим
@@ -460,10 +459,14 @@ final class InputController: IMKInputController {
     func flip(_ c: IMKTextInput) {
         if buf.isEmpty {
             guard let (i, after) = target() else { sh.mode = other(sh.mode); return }
-            let len = (trail[i].shown + after).utf16.count
+            let old = trail[i].shown + after, len = old.utf16.count
             let sel = c.selectedRange()
-            guard sel.location != NSNotFound, sel.location >= len else { forgetTrail(); return }
-            if let r = flipTarget() { c.insertText(r.text, replacementRange: NSRange(location: sel.location - len, length: len)) }
+            // курсор переставили (клік, виділення): перед ним уже не мій текст, нічого не міняю, лише мову
+            let range = NSRange(location: sel.location - len, length: len)
+            guard sel.location != NSNotFound, sel.length == 0, sel.location >= len,
+                  (c.string(from: range, actualRange: nil)).map({ $0 == old }) ?? true
+            else { forgetTrail(); sh.mode = other(sh.mode); return }
+            if let r = flipTarget() { c.insertText(r.text, replacementRange: range) }
             return
         }
         let n = symbolTail()
