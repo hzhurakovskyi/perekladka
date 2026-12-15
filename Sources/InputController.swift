@@ -361,8 +361,14 @@ final class InputController: IMKInputController {
             return
         }
         sh.mode = sh.mode == .en ? .uk : .en
-        if !buf.isEmpty { forced = true; showMarked(c) }
         lastFix = nil
+        // підкреслені лише символи: перекинула і одразу в поле, щоб Jira побачила @
+        if !buf.isEmpty && buf.allSatisfy({ !sh.en.isWordKey($0.kc) && !sh.uk.isWordKey($0.kc) }) {
+            c.insertText(sh.layout(sh.mode).text(buf), replacementRange: NSRange(location: NSNotFound, length: 0))
+            buf = []; forced = false
+            return
+        }
+        if !buf.isEmpty { forced = true; showMarked(c) }
     }
 
     func backspaceFix() {
@@ -439,16 +445,17 @@ final class InputController: IMKInputController {
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
         if slashAsDot(k) { wordEnd = 0; c.insertText(".", replacementRange: NSRange(location: NSNotFound, length: 0)); return true }
         wordEnd = 0
-        // символ на початку слова (@, /) у звичайній апці одразу йде в поле: Jira, Slack, Chat відкривають підказку на самій клавіші,
-        // а підкреслений символ вони не бачать. Перекинути його можна подвійним Shift одразу після.
-        if buf.isEmpty && !sh.en.isWordKey(kc) && !sh.uk.isWordKey(kc) && isFlippableSymbol(k) {
+        // @ і / на початку слова у звичайній апці одразу йдуть у поле: Jira, Slack, Chat відкривають підказку на самій клавіші,
+        // а підкреслений символ вони не бачать. Інші (" чи . в укр розкладці) тримаю підкресленими: подвійний Shift перекине
+        // і одразу віддасть у поле, бо замінити вже вставлене Jira не дає.
+        if buf.isEmpty && !sh.en.isWordKey(kc) && !sh.uk.isWordKey(kc) && isFlippableSymbol(k) && ["@", "/"].contains(sh.layout(sh.mode).char(k)) {
             let other: Lang = sh.mode == .en ? .uk : .en
             let sym = sh.layout(sh.mode).char(k)
             c.insertText(sym, replacementRange: NSRange(location: NSNotFound, length: 0))
             lastFix = Fix(alt: sh.layout(other).char(k), orig: sym, word: "", from: sh.mode, to: other, trailing: false, showingAlt: false, auto: false)
             return true
         }
-        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) {
+        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
             buf.append(k)
             showMarked(c)
             return true
