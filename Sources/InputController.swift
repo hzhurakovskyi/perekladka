@@ -98,30 +98,38 @@ final class Outbox {
 
 @objc(InputController)
 final class InputController: IMKInputController {
+    // Модель: я памʼятаю, що сама надрукувала прямо перед курсором (шматки «слово», «символи», «пробіл»).
+    // Подвійний Shift перекидає те, що стоїть прямо перед курсором: слово в наборі або останній шматок
+    // (за ним щонайбільше один пробіл). Кейси з очікуваним результатом: Tests/CASES.md.
+    struct Piece {
+        enum Kind { case word, symbol, space }
+        var kind: Kind
+        var keys: [KeyStroke]
+        var orig: String            // як набрано (мовою from)
+        var alt: String             // інша розкладка (мовою to)
+        var from: Lang
+        var to: Lang
+        var showingAlt: Bool
+        var auto: Bool              // слово вирішувала я: відкат пише виняток, повернення прибирає
+        var word: String            // ключ винятку
+        var flippable = true        // MX-123, a/b: такого не перекидаю
+        var shown: String { showingAlt ? alt : orig }
+    }
+    var trail: [Piece] = []
     var buf: [KeyStroke] = []
-    var forced = false          // мову слова задав вручну подвійним Shift
-    // останнє автовиправлене слово: подвійний Shift перекидає його між перекладом і набраним, поки не почав нове
-    struct Fix { var alt: String; var orig: String; var word: String; var from: Lang; var to: Lang; var trailing: Bool; var showingAlt: Bool; var auto = true }
-    var lastFix: Fix?
+    var forced = false              // мову слова в наборі задали вручну: на межі не вирішую
+    var bufLang: Lang?              // символи в наборі показані цією мовою (символ мову наступних слів не міняє)
+    var glue: Piece?                // слово, до якого дописую після стертого пробілу чи кінця
     var shiftClean = false
     var lastShiftTap: TimeInterval = 0
     var sh: Shared { Shared.s }
     var terminalOverride: Bool? = nil // для тестів
     let outbox = Outbox()
     var wordEnd = 0 // 1: слово і пробіл, 2: пробіл стерли (сюди йде крапка)
-    // скільки клавіш попереднього слова ще стоїть одразу перед курсором (стерли пробіл чи кінець слова).
-    // Літери, дописані туди, це продовження того слова: окремо його шматок не перекладаю («jira⌫s» не стає «jiraі»).
-    var tail = 0
-    func startsGlued() -> Bool { buf.isEmpty && tail > 0 && wordEnd != 1 }
-    // символ у кінці слова, перекинутий подвійним Shift («прибрати.» → «прибрати/»): мова слова лишається, після символу повертаю її
-    var restoreMode: Lang?
-    func restore() { if let m = restoreMode { sh.mode = m; restoreMode = nil } }
+
+    var cur: Lang { bufLang ?? sh.mode }
+    func other(_ l: Lang) -> Lang { l == .en ? .uk : .en }
     func isWord(_ k: KeyStroke) -> Bool { sh.en.isWordKey(k.kc) || sh.uk.isWordKey(k.kc) }
-    // скільки символів стоїть у буфері після останньої літери слова (0, якщо літер нема чи символів у кінці нема)
-    func symbolTail() -> Int {
-        guard let last = buf.lastIndex(where: isWord) else { return 0 }
-        return buf.count - 1 - last
-    }
 
     // слово, стертий пробіл і клавіша «/» в англійській: це крапка
     func slashAsDot(_ k: KeyStroke) -> Bool { wordEnd == 2 && buf.isEmpty && k.kc == 44 && !k.shift && sh.mode == .en }
@@ -132,7 +140,7 @@ final class InputController: IMKInputController {
     // тож іде разом із ним ("Фтвкшн → @Andriy, .дщпшт → /login). Лапка, яку слово закриває тим самим символом, лишається лапкою.
     // Українське слово в англ розкладці: символ як набраний.
     func altText(_ keys: [KeyStroke], from: Lang, to: Lang, closing: KeyStroke? = nil) -> String {
-        let lead = keys.prefix { !sh.en.isWordKey($0.kc) && !sh.uk.isWordKey($0.kc) }.count
+        let lead = keys.prefix { !isWord($0) }.count
         let quoted = lead > 0 && closing.map { $0.kc == keys[0].kc && $0.shift == keys[0].shift } == true
         let leadLayout = from == .uk && to == .en && !quoted ? sh.layout(to) : sh.layout(from)
         return leadLayout.text(Array(keys.prefix(lead))) + sh.layout(to).text(Array(keys.dropFirst(lead)))
@@ -140,14 +148,6 @@ final class InputController: IMKInputController {
     // розділовий знак одразу після виправленого слова: український. Англ термін посеред укр речення закривають укр комою
     // чи лапкою, а укр слово, набране в англ розкладці, набирали з думкою, що розкладка українська.
     func trailChar(_ k: KeyStroke, fixed: Bool) -> String { fixed ? sh.uk.char(k) : sh.layout(sh.mode).char(k) }
-    // слово, що лишилось як набране: подвійний Shift після пробілу перекладе його, винятків не чіпаючи
-    func plainFix(_ keys: [KeyStroke], from: Lang, trailing: Bool) -> Fix? {
-        guard !isTainted(keys) else { return nil }
-        let to: Lang = from == .en ? .uk : .en
-        let typed = sh.layout(from).text(keys)
-        return Fix(alt: dotFix(keys, to, altText(keys, from: from, to: to)), orig: dotFix(keys, from, typed),
-                   word: Decider.core(typed) ?? typed.lowercased(), from: from, to: to, trailing: trailing, showingAlt: false, auto: false)
-    }
     // символ, який у двох розкладках різний (@ і ", / і .): тримаю в буфері, щоб подвійний Shift міг його перекинути
     func isFlippableSymbol(_ k: KeyStroke) -> Bool { sh.en.char(k) != sh.uk.char(k) }
 
@@ -157,21 +157,113 @@ final class InputController: IMKInputController {
 
     // у слові є цифра чи символ усередині (MX-123, a/b): таке не перекладаю. Розділові на краях не рахуються.
     func isTainted(_ keys: [KeyStroke]) -> Bool {
-        let word = keys.map { sh.en.isWordKey($0.kc) || sh.uk.isWordKey($0.kc) }
+        let word = keys.map(isWord)
         guard let first = word.firstIndex(of: true), let last = word.lastIndex(of: true) else { return true }
         return word[first...last].contains(false)
+    }
+    // скільки символів стоїть у наборі після останньої літери (0: літер нема або символів у кінці нема)
+    func symbolTail() -> Int {
+        guard let last = buf.lastIndex(where: isWord) else { return 0 }
+        return buf.count - 1 - last
     }
 
     func autoOn(_ c: IMKTextInput) -> Bool { sh.enabled && !sh.settings.excludedApps.contains(c.bundleIdentifier() ?? "") }
 
     func isTerm(_ c: IMKTextInput) -> Bool { terminalOverride ?? TERMINALS.contains(c.bundleIdentifier() ?? "") }
 
+    // ---- шматки перед курсором
+
+    func push(_ p: Piece) {
+        if p.kind == .symbol, let l = trail.last, l.kind == .symbol, l.showingAlt == p.showingAlt {
+            trail[trail.count - 1].keys += p.keys; trail[trail.count - 1].orig += p.orig; trail[trail.count - 1].alt += p.alt
+        } else { trail.append(p) }
+        if trail.count > 8 { trail.removeFirst(trail.count - 8) }
+    }
+    func forgetTrail() { trail = []; glue = nil }
+
+    func symbolPiece(_ keys: [KeyStroke], lang: Lang) -> Piece {
+        let o = dotFix(keys, lang, sh.layout(lang).text(keys)), a = dotFix(keys, other(lang), sh.layout(other(lang)).text(keys))
+        return Piece(kind: .symbol, keys: keys, orig: o, alt: a, from: lang, to: other(lang), showingAlt: false, auto: false, word: "", flippable: o != a)
+    }
+    func spacePiece() -> Piece { Piece(kind: .space, keys: [], orig: " ", alt: " ", from: .en, to: .uk, showingAlt: false, auto: false, word: "") }
+    func symbolPiece(_ k: KeyStroke, shown: String) -> Piece {
+        let lang: Lang = shown == sh.en.char(k) ? .en : .uk
+        return symbolPiece([k], lang: lang)
+    }
+    func wordPiece(_ keys: [KeyStroke], from: Lang, closing: KeyStroke? = nil, showingAlt: Bool, auto: Bool) -> Piece {
+        let to = other(from)
+        let typed = sh.layout(from).text(keys)
+        return Piece(kind: .word, keys: keys, orig: dotFix(keys, from, typed), alt: dotFix(keys, to, altText(keys, from: from, to: to, closing: closing)),
+                     from: from, to: to, showingAlt: showingAlt, auto: auto, word: Decider.core(typed) ?? typed.lowercased(),
+                     flippable: !isTainted(keys))
+    }
+
+    // закрити набране: вирішити мову (якщо можна) і віддати шматок. sh.mode міняє лише автопереклад.
+    func decide(_ keys: [KeyStroke], _ c: IMKTextInput, auto: Bool, closing: KeyStroke? = nil) -> Piece {
+        let from = cur
+        if let g = glue { // дописане до слова: одне слово, окремо не вирішую
+            var p = wordPiece(g.keys + keys, from: from, showingAlt: false, auto: false)
+            p.orig = g.shown + sh.layout(from).text(keys)
+            return p
+        }
+        if !keys.contains(where: isWord) { return symbolPiece(keys, lang: from) }
+        if !auto || forced || bufLang != nil { return wordPiece(keys, from: from, closing: closing, showingAlt: false, auto: false) }
+        var p = wordPiece(keys, from: from, closing: closing, showingAlt: false, auto: false)
+        guard p.flippable, autoOn(c) else { return p }
+        if sh.decider.wrong(typed: sh.layout(from).text(keys), alt: p.alt, from: from, to: p.to) {
+            p.showingAlt = true; p.auto = true; sh.mode = p.to
+            sh.recordFix(orig: p.orig, alt: p.alt, word: p.word)
+        } else if sh.decider.ignoredFix(typed: sh.layout(from).text(keys), alt: p.alt, from: from, to: p.to) {
+            p.auto = true // лишилось через виняток: подвійний Shift перекладе і прибере виняток
+        }
+        return p
+    }
+    func resetBuf() { buf = []; forced = false; bufLang = nil; glue = nil }
+
+    // останній шматок перед курсором, який можна перекинути, і текст після нього (щонайбільше один пробіл)
+    func target() -> (idx: Int, after: String)? {
+        var i = trail.count - 1, after = ""
+        if i >= 0, trail[i].kind == .space { after = trail[i].shown; i -= 1 }
+        guard i >= 0, trail[i].kind != .space, trail[i].flippable else { return nil }
+        return (i, after)
+    }
+    // перекинути шматок перед курсором; повертає (скільки стерти, що надрукувати)
+    func flipTarget() -> (oldLen: Int, text: String)? {
+        guard let (i, after) = target() else { return nil }
+        var p = trail[i]
+        let old = p.shown + after
+        p.showingAlt.toggle()
+        if p.kind == .word {
+            if p.showingAlt { sh.forget(p.word); sh.mode = p.to } else { if p.auto { sh.remember(p.word) }; sh.mode = p.from }
+        }
+        trail[i] = p
+        return (old.count, p.shown + after)
+    }
+    // бекспейс по вже надрукованому: стираю з останнього шматка
+    func eraseTrail() {
+        guard var p = trail.popLast() else { return }
+        guard p.kind != .space, p.keys.count > 1, p.shown.count > 1 else { return }
+        p.keys.removeLast()
+        let lang = p.showingAlt ? p.to : p.from
+        p.orig = String(p.shown.dropLast()); p.alt = sh.layout(other(lang)).text(p.keys)
+        p.from = lang; p.to = other(lang); p.showingAlt = false; p.auto = false
+        if p.kind == .word { p.word = Decider.core(p.orig) ?? p.orig.lowercased(); p.flippable = !isTainted(p.keys) } else { p.flippable = p.orig != p.alt }
+        trail.append(p)
+    }
+    // перша літера одразу після слова (стерли пробіл чи кінець): дописую до нього
+    func startGlue(_ k: KeyStroke) {
+        guard buf.isEmpty, isWord(k), let l = trail.last, l.kind == .word, l.flippable else { return }
+        glue = trail.removeLast()
+        bufLang = glue!.showingAlt ? glue!.to : glue!.from
+    }
+
     // термінал: стерти n символів на екрані і надрукувати text
     func retype(_ c: IMKTextInput, erase n: Int, _ text: String) {
         outbox.send(Array(repeating: DEL, count: n) + [text], to: c)
     }
+    func unglue() { if let g = glue { trail.append(g) }; glue = nil }
 
-    // термінал: обробка клавіші. Літери друкуються одразу мовою sh.mode, слово вирішується на межі.
+    // термінал: обробка клавіші. Літери друкуються одразу мовою набору, слово вирішується на межі.
     // термінал: текст на екран; поки черга не дописана, теж у чергу, щоб не обігнати стирання
     func emit(_ c: IMKTextInput, _ s: String) {
         if outbox.pending { outbox.send([s], to: c) } else { c.insertText(s, replacementRange: NOWHERE) }
@@ -183,92 +275,90 @@ final class InputController: IMKInputController {
     }
 
     func handleTerm(_ kc: UInt16, _ f: NSEvent.ModifierFlags, _ c: IMKTextInput) -> Bool {
-        if !f.intersection([.command, .control, .option]).isEmpty { outbox.flush(c); buf = []; restore(); lastFix = nil; tail = 0; return false }
+        if !f.intersection([.command, .control, .option]).isEmpty { outbox.flush(c); resetBuf(); forgetTrail(); return false }
         switch kc {
         case 51: // backspace
             let consumed = passRaw(c, kc)
-            if !buf.isEmpty { buf.removeLast(); if buf.isEmpty { forced = false }; wordEnd = 0; return consumed }
-            if wordEnd != 1 { tail = max(0, tail - 1) }
+            if !buf.isEmpty {
+                buf.removeLast()
+                if buf.isEmpty { unglue(); resetBuf() }
+                wordEnd = 0; return consumed
+            }
             wordEnd = wordEnd == 1 ? 2 : 0
-            // Backspace після виправлення стирає пробіл; відкат лишається на подвійному Shift, поки слово ціле
-            backspaceFix()
+            eraseTrail()
             return consumed
-        case 49, 36, 76, 48: // пробіл, Enter, Tab: клавіша йде в апку як є, виправлення після неї
+        case 36, 76, 48: // Enter, Tab: клавіша йде в апку як є, слово не чіпаю (перенос і відправка важливіші)
             let consumed = passRaw(c, kc)
-            lastFix = nil
+            wordEnd = 0; resetBuf(); forgetTrail()
+            return consumed
+        case 49: // пробіл: клавіша йде в апку як є, виправлення після неї
+            let consumed = passRaw(c, kc)
             wordEnd = 0
-            tail = kc == 49 ? buf.count : 0
-            guard !buf.isEmpty else { return consumed }
-            defer { restore() }
-            if kc == 49 { wordEnd = 1 }
-            let keys = buf; buf = []
-            let wasForced = forced; forced = false
-            let from = sh.mode, to: Lang = from == .en ? .uk : .en
-            defer { // слово лишилось англійським і закінчилось на «/»: це крапка («/» і крапка після нього теж: «/.», а не «//»)
-                if kc == 49, sh.mode == .en, from == .en, lastFix?.showingAlt != true, endsWithSlashKey(keys) { retype(c, erase: 2, ". ") }
-            }
-            if kc == 49 && wasForced { lastFix = plainFix(keys, from: from, trailing: true) }
-            if kc != 49 || wasForced { return consumed } // Enter і Tab не чіпаю: перенос і відправка важливіші
-            let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, altText(keys, from: from, to: to))
-            let tainted = isTainted(keys)
-            if !tainted, autoOn(c) && sh.decider.ignoredFix(typed: typed, alt: alt, from: from, to: to) {
-                // слово у винятках: лишаю як є, але подвійний Shift перекладе його і прибере виняток
-                lastFix = Fix(alt: alt, orig: typed, word: Decider.core(typed) ?? typed.lowercased(), from: from, to: to, trailing: true, showingAlt: false)
-                return consumed
-            }
-            guard !tainted, autoOn(c) && sh.decider.wrong(typed: typed, alt: alt, from: from, to: to) else {
-                lastFix = plainFix(keys, from: from, trailing: true)
-                return consumed
-            }
-            sh.mode = to
-            sh.recordFix(orig: typed, alt: alt, word: Decider.core(typed) ?? typed.lowercased())
-            retype(c, erase: keys.count + 1, alt + " ")
-            lastFix = Fix(alt: alt, orig: typed, word: Decider.core(typed) ?? typed.lowercased(), from: from, to: to, trailing: true, showingAlt: true)
+            guard !buf.isEmpty else { push(spacePiece()); return consumed }
+            wordEnd = 1
+            let keys = buf
+            let p = decide(keys, c, auto: true)
+            resetBuf()
+            if p.showingAlt { retype(c, erase: keys.count + 1, p.alt + " ") }
+            // слово лишилось англійським і закінчилось на «/»: це крапка («/» і крапка після нього теж: «/.», а не «//»)
+            else if p.from == .en, endsWithSlashKey(keys), p.orig.hasSuffix(".") { retype(c, erase: 2, ". ") }
+            push(p); push(spacePiece())
             return consumed
         default: break
         }
-        lastFix = nil
-        guard kc <= 50 else { outbox.flush(c); buf = []; restore(); tail = 0; return false } // стрілка не має обігнати недописане стирання
+        guard kc <= 50 else { outbox.flush(c); resetBuf(); forgetTrail(); return false } // стрілка не має обігнати недописане стирання
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
-        if slashAsDot(k) { wordEnd = 0; tail = 0; emit(c, "."); return true }
-        let glued = startsGlued() && (sh.en.isWordKey(kc) || sh.uk.isWordKey(kc))
-        wordEnd = 0; tail = 0
-        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
-            if glued { forced = true }
+        if slashAsDot(k) { wordEnd = 0; emit(c, "."); push(symbolPiece(k, shown: ".")); return true }
+        wordEnd = 0
+        if isWord(k) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
+            startGlue(k)
             buf.append(k)
-        } else if !buf.isEmpty {
+            emit(c, sh.layout(cur).char(k))
+            return true
+        }
+        if !buf.isEmpty {
             // кома, дужка, цифра одразу після слова: слово закінчилось, вирішую його так само, як на пробілі
-            let keys = buf; buf = []
-            defer { restore() }
-            let wasForced = forced; forced = false
-            let from = sh.mode, to: Lang = from == .en ? .uk : .en
-            let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, altText(keys, from: from, to: to, closing: k))
-            let tainted = isTainted(keys)
-            if !wasForced, !tainted, autoOn(c) && sh.decider.wrong(typed: typed, alt: alt, from: from, to: to) {
-                sh.mode = to
-                sh.recordFix(orig: typed, alt: alt, word: Decider.core(typed) ?? typed.lowercased())
+            let keys = buf
+            let p = decide(keys, c, auto: true, closing: k)
+            resetBuf()
+            push(p)
+            if p.showingAlt {
                 let sym = trailChar(k, fixed: true)
                 emit(c, sym)                                       // символ одразу, щоб клавіша не пішла сирою
-                retype(c, erase: keys.count + 1, alt + sym)        // далі перенабираю слово разом із ним
+                retype(c, erase: keys.count + 1, p.alt + sym)      // далі перенабираю слово разом із ним
+                push(symbolPiece(k, shown: sym))
                 return true
             }
         }
-        emit(c, sh.layout(sh.mode).char(k))
+        let s = sh.layout(sh.mode).char(k)
+        emit(c, s); push(symbolPiece(k, shown: s))
         return true
     }
 
     func flipTerm(_ c: IMKTextInput) {
-        if buf.isEmpty, let r = toggleFix() { retype(c, erase: r.oldLen, r.text); return }
-        let n = symbolTail()
-        if n > 0 { // слово з символом у кінці: слово на екрані лишаю, перекидаю тільки символ
-            buf = Array(buf.suffix(n))
-            restoreMode = restoreMode ?? sh.mode
+        if buf.isEmpty {
+            if let r = flipTarget() { retype(c, erase: r.oldLen, r.text) } else { sh.mode = other(sh.mode) }
+            return
         }
-        sh.mode = sh.mode == .en ? .uk : .en
-        lastFix = nil
-        guard !buf.isEmpty else { return }
+        let n = symbolTail()
+        if n > 0 { // слово з символом у кінці: слово вирішую як на межі, перекидаю тільки символ
+            let all = buf, syms = Array(buf.suffix(n)), symLang = cur
+            buf.removeLast(n)
+            let p = decide(buf, c, auto: true)
+            resetBuf(); push(p)
+            buf = syms; forced = true; bufLang = other(symLang)
+            retype(c, erase: all.count, p.shown + sh.layout(cur).text(syms))
+            return
+        }
+        if glue != nil { // дописане слово перекидаю цілим
+            let p = decide(buf, c, auto: false)
+            resetBuf(); push(p)
+            if let r = flipTarget() { retype(c, erase: r.oldLen, r.text) }
+            return
+        }
+        if buf.contains(where: isWord) { sh.mode = other(sh.mode); bufLang = nil } else { bufLang = other(cur) }
         forced = true
-        retype(c, erase: buf.count, sh.layout(sh.mode).text(buf))
+        retype(c, erase: buf.count, sh.layout(cur).text(buf))
     }
 
     // меню мови вводу (клік по іконці в меню-барі)
@@ -341,78 +431,54 @@ final class InputController: IMKInputController {
     func client(_ sender: Any?) -> IMKTextInput? { (sender as? IMKTextInput) ?? (self.client() as IMKTextInput?) }
 
     func showMarked(_ c: IMKTextInput) {
-        let s = sh.layout(sh.mode).text(buf)
+        let s = sh.layout(cur).text(buf)
         let attrs = mark(forStyle: kTSMHiliteSelectedRawText, at: NSRange(location: 0, length: s.utf16.count)) as? [NSAttributedString.Key: Any] ?? [:]
         c.setMarkedText(NSAttributedString(string: s, attributes: attrs),
                         selectionRange: NSRange(location: s.utf16.count, length: 0),
                         replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
-    // вирішує мову слова в буфері і вставляє його; повертає вставлений текст
+    // вирішує мову набраного і вставляє його; повертає вставлений текст
     @discardableResult
-    func commitWord(_ c: IMKTextInput, decide: Bool = true, closing: KeyStroke? = nil) -> String {
+    func commitWord(_ c: IMKTextInput, decide auto: Bool = true, closing: KeyStroke? = nil) -> String {
         guard !buf.isEmpty else { return "" }
-        let from = sh.mode, to: Lang = from == .en ? .uk : .en
-        let typed = sh.layout(from).text(buf), alt = dotFix(buf, to, altText(buf, from: from, to: to, closing: closing))
-        var out = dotFix(buf, from, typed)
-        lastFix = nil
-        let tainted = isTainted(buf)
-        if decide && !forced && !tainted && autoOn(c) && sh.decider.wrong(typed: typed, alt: alt, from: from, to: to) {
-            out = alt; sh.mode = to
-            sh.recordFix(orig: typed, alt: alt, word: Decider.core(typed) ?? typed.lowercased())
-            lastFix = Fix(alt: alt, orig: typed, word: Decider.core(typed) ?? typed.lowercased(), from: from, to: to, trailing: false, showingAlt: true)
-        } else if decide && !forced && !tainted && autoOn(c) && sh.decider.ignoredFix(typed: typed, alt: alt, from: from, to: to) {
-            lastFix = Fix(alt: alt, orig: typed, word: Decider.core(typed) ?? typed.lowercased(), from: from, to: to, trailing: false, showingAlt: false)
-        } else if decide && !forced && autoOn(c) {
-            lastFix = plainFix(buf, from: from, trailing: false)
-        }
-        c.insertText(out, replacementRange: NSRange(location: NSNotFound, length: 0))
-        buf = []; forced = false
-        restore()
+        let keys = buf
+        let p = decide(keys, c, auto: auto, closing: closing)
+        let out = glue != nil ? sh.layout(cur).text(keys) : p.shown // дописане: на екрані вже є початок слова
+        resetBuf()
+        c.insertText(out, replacementRange: NOWHERE)
+        push(p)
         return out
     }
 
     override func commitComposition(_ sender: Any!) {
         guard let c = client(sender) else { return }
-        if isTerm(c) { outbox.flush(c); buf = []; return }
+        if isTerm(c) { outbox.flush(c); resetBuf(); return }
         commitWord(c)
     }
 
     func flip(_ c: IMKTextInput) {
-        if buf.isEmpty, lastFix != nil { // подвійний Shift після виправлення: туди-назад
+        if buf.isEmpty {
+            guard let (i, after) = target() else { sh.mode = other(sh.mode); return }
+            let len = (trail[i].shown + after).utf16.count
             let sel = c.selectedRange()
-            guard sel.location != NSNotFound, let r = toggleFix(), sel.location >= r.oldLen else { lastFix = nil; return }
-            c.insertText(r.text, replacementRange: NSRange(location: sel.location - r.oldLen, length: r.oldLen))
+            guard sel.location != NSNotFound, sel.location >= len else { forgetTrail(); return }
+            if let r = flipTarget() { c.insertText(r.text, replacementRange: NSRange(location: sel.location - len, length: len)) }
             return
         }
         let n = symbolTail()
-        if n > 0 { // слово з символом у кінці: слово лишаю, як є, перекидаю тільки символ
-            let symbols = Array(buf.suffix(n)); buf.removeLast(n)
+        if n > 0 { // слово з символом у кінці: слово вирішую як на межі, перекидаю тільки символ
+            let syms = Array(buf.suffix(n)), symLang = cur
+            buf.removeLast(n)
             commitWord(c)
-            buf = symbols
-            restoreMode = restoreMode ?? sh.mode
+            buf = syms; forced = true; bufLang = other(symLang)
+            showMarked(c)
+            return
         }
-        sh.mode = sh.mode == .en ? .uk : .en
-        lastFix = nil
-        if !buf.isEmpty { forced = true; showMarked(c) }
-    }
-
-    func backspaceFix() {
-        guard var f = lastFix else { return }
-        if f.trailing { f.trailing = false; lastFix = f } else { lastFix = nil }
-    }
-
-    // перекинути автовиправлене слово: переклад <-> як набрав. Відкат кладе слово у винятки, повернення прибирає.
-    func toggleFix() -> (oldLen: Int, text: String)? {
-        guard var f = lastFix else { return nil }
-        let tail = f.trailing ? " " : ""
-        let old = (f.showingAlt ? f.alt : f.orig) + tail
-        f.showingAlt.toggle()
-        let new = (f.showingAlt ? f.alt : f.orig) + tail
-        // виняток лише для автовиправлень: слово, яке я сама не чіпала, перекидається туди-назад без запису
-        if f.showingAlt { sh.forget(f.word); sh.mode = f.to } else { if f.auto { sh.remember(f.word) }; sh.mode = f.from }
-        lastFix = f
-        return (old.count, new)
+        if glue != nil { commitWord(c, decide: false); flip(c); return } // дописане слово перекидаю цілим
+        if buf.contains(where: isWord) { sh.mode = other(sh.mode); bufLang = nil } else { bufLang = other(cur) }
+        forced = true
+        showMarked(c)
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
@@ -438,60 +504,56 @@ final class InputController: IMKInputController {
         let f = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if isTerm(c) { return handleTerm(kc, f, c) }
         if !f.intersection([.command, .control, .option]).isEmpty {
-            commitWord(c, decide: false); lastFix = nil; tail = 0
+            commitWord(c, decide: false); forgetTrail()
             return false
         }
         switch kc {
         case 51: // backspace
             if !buf.isEmpty {
                 buf.removeLast()
-                if buf.isEmpty { forced = false; c.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+                if buf.isEmpty { unglue(); resetBuf(); c.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: NOWHERE) }
                 else { showMarked(c) }
                 wordEnd = 0
                 return true
             }
-            if wordEnd != 1 { tail = max(0, tail - 1) }
             wordEnd = wordEnd == 1 ? 2 : 0
-            // Backspace після виправлення просто стирає пробіл (щоб поставити крапку); відкат лишається на подвійному Shift
-            backspaceFix()
+            eraseTrail() // бекспейс іде в апку, я лише памʼятаю, що стерлось
             return false
         case 49: // space
-            if buf.isEmpty { lastFix = nil } // другий пробіл: подвійний Shift уже не знає, де слово
             wordEnd = buf.isEmpty ? 0 : 1
-            tail = buf.count
             commitWord(c)
-            c.insertText(" ", replacementRange: NSRange(location: NSNotFound, length: 0))
-            if lastFix != nil { lastFix!.trailing = true }
+            c.insertText(" ", replacementRange: NOWHERE)
+            push(spacePiece())
             return true
         case 36, 76, 48: // return, enter, tab: вставляю слово, саму клавішу віддаю апці
-            commitWord(c); lastFix = nil; tail = 0
+            commitWord(c); forgetTrail()
             return false
         default: break
         }
-        lastFix = nil
-        guard kc <= 50 else { commitWord(c); tail = 0; return false } // стрілки, Esc, F-клавіші
+        guard kc <= 50 else { commitWord(c); forgetTrail(); return false } // стрілки, Esc, F-клавіші
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
-        if slashAsDot(k) { wordEnd = 0; tail = 0; c.insertText(".", replacementRange: NSRange(location: NSNotFound, length: 0)); return true }
-        let glued = startsGlued() && (sh.en.isWordKey(kc) || sh.uk.isWordKey(kc))
-        wordEnd = 0; tail = 0
+        if slashAsDot(k) { wordEnd = 0; c.insertText(".", replacementRange: NOWHERE); push(symbolPiece(k, shown: ".")); return true }
+        wordEnd = 0
         // символ перед словом висить підкресленим, подвійний Shift перекидає його скільки завгодно разів.
         // @ і / віддаю в поле на першій літері: Jira, Slack, Chat відкривають підказку на самій клавіші, а підкреслене не бачать.
-        if (sh.en.isWordKey(kc) || sh.uk.isWordKey(kc)), !buf.isEmpty,
-           buf.allSatisfy({ !sh.en.isWordKey($0.kc) && !sh.uk.isWordKey($0.kc) }),
-           ["@", "/"].contains(sh.layout(sh.mode).text(buf)) {
-            c.insertText(sh.layout(sh.mode).text(buf), replacementRange: NSRange(location: NSNotFound, length: 0))
-            buf = []; forced = false; restore()
+        if isWord(k), !buf.isEmpty, buf.allSatisfy({ !isWord($0) }), ["@", "/"].contains(sh.layout(cur).text(buf)) {
+            let p = symbolPiece(buf, lang: cur)
+            c.insertText(p.orig, replacementRange: NOWHERE)
+            resetBuf(); push(p)
         }
-        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
-            if glued { forced = true }
+        if isWord(k) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
+            startGlue(k)
             buf.append(k)
             showMarked(c)
             return true
         }
         // цифри й розділові поза словом, однакові в обох розкладках: як є
+        let had = !buf.isEmpty
         commitWord(c, closing: k)
-        c.insertText(trailChar(k, fixed: lastFix?.showingAlt == true), replacementRange: NSRange(location: NSNotFound, length: 0))
-        lastFix = nil
+        let fixed = had && trail.last?.kind == .word && trail.last?.showingAlt == true
+        let s = trailChar(k, fixed: fixed)
+        c.insertText(s, replacementRange: NOWHERE)
+        push(symbolPiece(k, shown: s))
         return true
     }
 
