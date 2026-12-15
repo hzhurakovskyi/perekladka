@@ -38,6 +38,11 @@ codesign --force --sign - "$APP"
 [[ " $* " == *" --no-install "* ]] && exit 0
 DEST="$HOME/Library/Input Methods"
 mkdir -p "$DEST"
+# поки процес перезапускається, клавіші йдуть сирими: чекаю, щоб клавіатура мовчала 5 с (до 10 хв), інакше рву набір посеред слова
+for _ in $(seq 600); do
+  idle=$(ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}')
+  [ "${idle:-99}" -ge 5 ] && break; sleep 1
+done
 pkill -x Perekladka 2>/dev/null || true
 rm -rf "$DEST/Perekladka.app"; cp -R "$APP" "$DEST/"
 swift tools/register.swift "$DEST/Perekladka.app"
