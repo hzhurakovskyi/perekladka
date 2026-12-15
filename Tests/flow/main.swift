@@ -219,6 +219,13 @@ expect("Shift після крапки й пробілу", f.text, "qzv. ")
 expect("без винятків", Shared.s.decider.ignore.isEmpty ? "нема" : "є", "нема")
 (c, f) = fresh(.uk); type(c, f, "\" 5", as: uk); press(c, f, 49)
 expect("символ і цифра", f.text, "\" 5 ")
+// 15. Стер пробіл і дописав до слова: дописане це продовження, окремо його шматок не перекладаю
+(c, f) = fresh(.uk); type(c, f, "jira ", as: en); press(c, f, 51); type(c, f, "s ", as: en)
+expect("jira⌫s не стає jiraі", f.text, "jiras ")
+(c, f) = fresh(.en); Shared.s.decider.ignore = ["csv"]; type(c, f, "csv ", as: en); press(c, f, 51); type(c, f, "s ", as: en)
+expect("виняток csv⌫s", f.text, "csvs ")
+(c, f) = fresh(.uk); type(c, f, "ab ", as: en); for _ in 0..<3 { press(c, f, 51) }; type(c, f, "jira ", as: en)
+expect("стерла слово цілком: нове вирішую як завжди", f.text, "jira ")
 // 10. Термін і назад в українську в одному реченні
 (c, f) = fresh(.uk); type(c, f, "залий ", as: uk); type(c, f, "hotfix ", as: en); type(c, f, "на прод ", as: uk)
 expect("туди й назад", f.text, "залий hotfix на прод ")

@@ -109,6 +109,10 @@ final class InputController: IMKInputController {
     var terminalOverride: Bool? = nil // для тестів
     let outbox = Outbox()
     var wordEnd = 0 // 1: слово і пробіл, 2: пробіл стерли (сюди йде крапка)
+    // скільки клавіш попереднього слова ще стоїть одразу перед курсором (стерли пробіл чи кінець слова).
+    // Літери, дописані туди, це продовження того слова: окремо його шматок не перекладаю («jira⌫s» не стає «jiraі»).
+    var tail = 0
+    func startsGlued() -> Bool { buf.isEmpty && tail > 0 && wordEnd != 1 }
 
     // слово, стертий пробіл і клавіша «/» в англійській: це крапка
     func slashAsDot(_ k: KeyStroke) -> Bool { wordEnd == 2 && buf.isEmpty && k.kc == 44 && !k.shift && sh.mode == .en }
@@ -170,11 +174,12 @@ final class InputController: IMKInputController {
     }
 
     func handleTerm(_ kc: UInt16, _ f: NSEvent.ModifierFlags, _ c: IMKTextInput) -> Bool {
-        if !f.intersection([.command, .control, .option]).isEmpty { outbox.flush(c); buf = []; lastFix = nil; return false }
+        if !f.intersection([.command, .control, .option]).isEmpty { outbox.flush(c); buf = []; lastFix = nil; tail = 0; return false }
         switch kc {
         case 51: // backspace
             let consumed = passRaw(c, kc)
             if !buf.isEmpty { buf.removeLast(); if buf.isEmpty { forced = false }; wordEnd = 0; return consumed }
+            if wordEnd != 1 { tail = max(0, tail - 1) }
             wordEnd = wordEnd == 1 ? 2 : 0
             // Backspace після виправлення стирає пробіл; відкат лишається на подвійному Shift, поки слово ціле
             backspaceFix()
@@ -183,6 +188,7 @@ final class InputController: IMKInputController {
             let consumed = passRaw(c, kc)
             lastFix = nil
             wordEnd = 0
+            tail = kc == 49 ? buf.count : 0
             guard !buf.isEmpty else { return consumed }
             if kc == 49 { wordEnd = 1 }
             let keys = buf; buf = []
@@ -212,11 +218,13 @@ final class InputController: IMKInputController {
         default: break
         }
         lastFix = nil
-        guard kc <= 50 else { outbox.flush(c); buf = []; return false } // стрілка не має обігнати недописане стирання
+        guard kc <= 50 else { outbox.flush(c); buf = []; tail = 0; return false } // стрілка не має обігнати недописане стирання
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
-        if slashAsDot(k) { wordEnd = 0; emit(c, "."); return true }
-        wordEnd = 0
+        if slashAsDot(k) { wordEnd = 0; tail = 0; emit(c, "."); return true }
+        let glued = startsGlued() && (sh.en.isWordKey(kc) || sh.uk.isWordKey(kc))
+        wordEnd = 0; tail = 0
         if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
+            if glued { forced = true }
             buf.append(k)
         } else if !buf.isEmpty {
             // кома, дужка, цифра одразу після слова: слово закінчилось, вирішую його так само, як на пробілі
@@ -406,7 +414,7 @@ final class InputController: IMKInputController {
         let f = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if isTerm(c) { return handleTerm(kc, f, c) }
         if !f.intersection([.command, .control, .option]).isEmpty {
-            commitWord(c, decide: false); lastFix = nil
+            commitWord(c, decide: false); lastFix = nil; tail = 0
             return false
         }
         switch kc {
@@ -418,6 +426,7 @@ final class InputController: IMKInputController {
                 wordEnd = 0
                 return true
             }
+            if wordEnd != 1 { tail = max(0, tail - 1) }
             wordEnd = wordEnd == 1 ? 2 : 0
             // Backspace після виправлення просто стирає пробіл (щоб поставити крапку); відкат лишається на подвійному Shift
             backspaceFix()
@@ -425,20 +434,22 @@ final class InputController: IMKInputController {
         case 49: // space
             if buf.isEmpty { lastFix = nil } // другий пробіл: подвійний Shift уже не знає, де слово
             wordEnd = buf.isEmpty ? 0 : 1
+            tail = buf.count
             commitWord(c)
             c.insertText(" ", replacementRange: NSRange(location: NSNotFound, length: 0))
             if lastFix != nil { lastFix!.trailing = true }
             return true
         case 36, 76, 48: // return, enter, tab: вставляю слово, саму клавішу віддаю апці
-            commitWord(c); lastFix = nil
+            commitWord(c); lastFix = nil; tail = 0
             return false
         default: break
         }
         lastFix = nil
-        guard kc <= 50 else { commitWord(c); return false } // стрілки, Esc, F-клавіші
+        guard kc <= 50 else { commitWord(c); tail = 0; return false } // стрілки, Esc, F-клавіші
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
-        if slashAsDot(k) { wordEnd = 0; c.insertText(".", replacementRange: NSRange(location: NSNotFound, length: 0)); return true }
-        wordEnd = 0
+        if slashAsDot(k) { wordEnd = 0; tail = 0; c.insertText(".", replacementRange: NSRange(location: NSNotFound, length: 0)); return true }
+        let glued = startsGlued() && (sh.en.isWordKey(kc) || sh.uk.isWordKey(kc))
+        wordEnd = 0; tail = 0
         // символ перед словом висить підкресленим, подвійний Shift перекидає його скільки завгодно разів.
         // @ і / віддаю в поле на першій літері: Jira, Slack, Chat відкривають підказку на самій клавіші, а підкреслене не бачать.
         if (sh.en.isWordKey(kc) || sh.uk.isWordKey(kc)), !buf.isEmpty,
@@ -448,6 +459,7 @@ final class InputController: IMKInputController {
             buf = []; forced = false
         }
         if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
+            if glued { forced = true }
             buf.append(k)
             showMarked(c)
             return true
