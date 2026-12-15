@@ -128,6 +128,16 @@ final class InputController: IMKInputController {
     var wordEnd = 0 // 1: слово і пробіл, 2: пробіл стерли (сюди йде крапка)
 
     var cur: Lang { bufLang ?? sh.mode }
+    // діагностика: якщо поруч зі списком винятків лежить файл debug, пишу останні 400 подій у debug.log (лише поки файл є)
+    static var traceLines: [String] = []
+    func trace(_ s: String) {
+        let dir = sh.ignoreFile.deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("debug").path) else { return }
+        let t = String(format: "%.3f", ProcessInfo.processInfo.systemUptime)
+        InputController.traceLines.append("\(t) \(s)")
+        if InputController.traceLines.count > 400 { InputController.traceLines.removeFirst(100) }
+        try? (InputController.traceLines.joined(separator: "\n") + "\n").write(to: dir.appendingPathComponent("debug.log"), atomically: true, encoding: .utf8)
+    }
     func other(_ l: Lang) -> Lang { l == .en ? .uk : .en }
     func isWord(_ k: KeyStroke) -> Bool { sh.en.isWordKey(k.kc) || sh.uk.isWordKey(k.kc) }
 
@@ -261,6 +271,7 @@ final class InputController: IMKInputController {
 
     // термінал: стерти n символів на екрані і надрукувати text
     func retype(_ c: IMKTextInput, erase n: Int, _ text: String) {
+        trace("retype erase=\(n) text=«\(text)»")
         outbox.send(Array(repeating: DEL, count: n) + [text], to: c)
     }
     // символ, перекинутий ⇧⇧, і за ним літера: символ готовий (він уже на екрані чи йде в поле), слово починається своєю мовою
@@ -464,6 +475,7 @@ final class InputController: IMKInputController {
 
     override func commitComposition(_ sender: Any!) {
         guard let c = client(sender) else { return }
+        trace("commitComposition buf=«\(sh.layout(cur).text(buf))»")
         if isTerm(c) { outbox.flush(c); resetBuf(); return }
         commitWord(c)
     }
@@ -498,6 +510,7 @@ final class InputController: IMKInputController {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, let c = client(sender) else { return false }
+        trace("\(event.type == .keyDown ? "key" : "flags") kc=\(event.keyCode) mods=\(event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue) app=\(c.bundleIdentifier() ?? "?") ctl=\(ObjectIdentifier(self).hashValue % 10000) mode=\(sh.mode) buf=«\(sh.layout(cur).text(buf))» trail=«\(trail.map(\.shown).joined())»")
 
         if event.type == .flagsChanged {
             let kc = event.keyCode
