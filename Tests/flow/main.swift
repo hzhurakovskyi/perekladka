@@ -271,6 +271,10 @@ if !TERM { // у терміналі клік не видно: це межа мо
 }
 (c, f) = fresh(.uk); type(c, f, "прибрати. ", as: uk); ss(c, f); expect("К32 крапка в кінці речення лишається, перекидається слово", f.text, "ghb,hfnb. ")
 (c, f) = fresh(.uk); type(c, f, "jira5 ", as: en); expect("К33 цифра після слова закриває його, як кома", f.text, "jira5 ")
+(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); type(c, f, "ab", as: en); ss(c, f); press(c, f, 49)
+expect("К34 після перекинутого символу літери і ⇧⇧", f.text, "прибрати/ab ")
+(c, f) = fresh(.en); type(c, f, "word ", as: en); bs(c, f); press(c, f, 123); type(c, f, "/", as: en)
+expect("К35 після стрілки слеш лишається слешем", f.text + f.marked, "word/")
 (c, f) = fresh(.uk); type(c, f, "MX-123 ", as: en); expect("К28 MX-123 сама не чіпаю", f.text, "MX-123 ")
 (c, f) = fresh(.en); type(c, f, "and/or", as: en); ss(c, f); press(c, f, 49); expect("К29 a/b вручну в наборі", f.text, "фтв.щк ")
 (c, f) = fresh(.uk); type(c, f, "слово 5 ", as: uk); ss(c, f); expect("К30 цифру ⇧⇧ не чіпає", f.text, "слово 5 ")

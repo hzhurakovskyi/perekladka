@@ -179,7 +179,7 @@ final class InputController: IMKInputController {
         } else { trail.append(p) }
         if trail.count > 8 { trail.removeFirst(trail.count - 8) }
     }
-    func forgetTrail() { trail = []; glue = nil }
+    func forgetTrail() { trail = []; glue = nil; wordEnd = 0 }
 
     func symbolPiece(_ keys: [KeyStroke], lang: Lang) -> Piece {
         let o = dotFix(keys, lang, sh.layout(lang).text(keys)), a = dotFix(keys, other(lang), sh.layout(other(lang)).text(keys))
@@ -260,6 +260,14 @@ final class InputController: IMKInputController {
     func retype(_ c: IMKTextInput, erase n: Int, _ text: String) {
         outbox.send(Array(repeating: DEL, count: n) + [text], to: c)
     }
+    // символ, перекинутий ⇧⇧, і за ним літера: символ готовий (він уже на екрані чи йде в поле), слово починається своєю мовою
+    @discardableResult
+    func closeFlippedSymbol(before k: KeyStroke) -> Piece? {
+        guard isWord(k), !buf.isEmpty, bufLang != nil, !buf.contains(where: isWord) else { return nil }
+        let p = symbolPiece(buf, lang: cur)
+        resetBuf(); push(p)
+        return p
+    }
     func unglue() { if let g = glue { trail.append(g) }; glue = nil }
 
     // термінал: обробка клавіші. Літери друкуються одразу мовою набору, слово вирішується на межі.
@@ -309,6 +317,7 @@ final class InputController: IMKInputController {
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
         if slashAsDot(k) { wordEnd = 0; emit(c, "."); push(symbolPiece(k, shown: ".")); return true }
         wordEnd = 0
+        closeFlippedSymbol(before: k)
         if isWord(k) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
             startGlue(k)
             buf.append(k)
@@ -539,7 +548,7 @@ final class InputController: IMKInputController {
         wordEnd = 0
         // символ перед словом висить підкресленим, подвійний Shift перекидає його скільки завгодно разів.
         // @ і / віддаю в поле на першій літері: Jira, Slack, Chat відкривають підказку на самій клавіші, а підкреслене не бачать.
-        if isWord(k), !buf.isEmpty, buf.allSatisfy({ !isWord($0) }), ["@", "/"].contains(sh.layout(cur).text(buf)) {
+        if isWord(k), !buf.isEmpty, buf.allSatisfy({ !isWord($0) }), bufLang != nil || ["@", "/"].contains(sh.layout(cur).text(buf)) {
             let p = symbolPiece(buf, lang: cur)
             c.insertText(p.orig, replacementRange: NOWHERE)
             resetBuf(); push(p)
