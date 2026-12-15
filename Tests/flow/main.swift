@@ -257,7 +257,7 @@ ss(c, f); expect("К12 назад", f.text, "jira "); expect("К12 винято�
 (c, f) = fresh(.uk); type(c, f, "ab ", as: en); bs(c, f, 3); type(c, f, "jira ", as: en); expect("К16 стер слово цілком", f.text, "jira ")
 (c, f) = fresh(.uk); type(c, f, ".", as: uk); ss(c, f); type(c, f, ". ", as: uk); expect("К17 слеш і крапка", f.text, "/. ")
 (c, f) = fresh(.uk); type(c, f, "слово5", as: uk); bs(c, f); ss(c, f); expect("К18 стер цифру", f.text + f.marked, "ckjdj")
-(c, f) = fresh(.uk); type(c, f, "слово  ", as: uk); ss(c, f); type(c, f, "jira ", as: en); expect("К19 два пробіли", f.text, "слово  jira ")
+(c, f) = fresh(.uk); type(c, f, "слово  ", as: uk); ss(c, f); expect("К19 два пробіли: лише мова", "\(f.text)|\(Shared.s.mode)", "слово  |en")
 (c, f) = fresh(.uk); type(c, f, "слово ", as: uk); ss(c, f); ss(c, f); press(c, f, 49); type(c, f, "далі ", as: uk); expect("К20 туди-назад і мова", f.text, "слово  далі ")
 (c, f) = fresh(.en); type(c, f, "привіт ", as: uk); ss(c, f); expect("К21 англ відкат", f.text, "ghbdsn "); expect("К21 виняток", ign("ghbdsn"), "є")
 (c, f) = fresh(.en); type(c, f, "привіт", as: uk); press(c, f, 44); ss(c, f); press(c, f, 49); expect("К22 англ режим, символ", f.text, "привіт. ")
@@ -267,9 +267,10 @@ ss(c, f); expect("К12 назад", f.text, "jira "); expect("К12 винято�
 (c, f) = fresh(.uk); type(c, f, "jira ", as: en); bs(c, f); type(c, f, "s", as: en); type(c, f, ".", as: uk); ss(c, f); press(c, f, 49)
 expect("К26 дописане слово з символом", f.text, "jiras. ")
 if !TERM { // у терміналі клік не видно: це межа моделі
-(c, f) = fresh(.uk); type(c, f, "слово інше ", as: uk); f.cursor = 6; ss(c, f); expect("К27 клік: чужий текст не чіпаю", f.text, "слово інше ")
-f.cursor = nil; type(c, f, "jira ", as: en); expect("К27 після кліку мова перемкнулась, слово вирішую як завжди", f.text, "слово інше jira ")
+(c, f) = fresh(.uk); type(c, f, "слово інше ", as: uk); f.cursor = 6; ss(c, f); expect("К27 клік: чужий текст не чіпаю, лише мова", "\(f.text)|\(Shared.s.mode)", "слово інше |en")
 }
+(c, f) = fresh(.uk); type(c, f, "прибрати. ", as: uk); ss(c, f); expect("К32 крапка в кінці речення лишається, перекидається слово", f.text, "ghb,hfnb. ")
+(c, f) = fresh(.uk); type(c, f, "jira5 ", as: en); expect("К33 цифра після слова закриває його, як кома", f.text, "jira5 ")
 (c, f) = fresh(.uk); type(c, f, "MX-123 ", as: en); expect("К28 MX-123 сама не чіпаю", f.text, "MX-123 ")
 (c, f) = fresh(.en); type(c, f, "and/or", as: en); ss(c, f); press(c, f, 49); expect("К29 a/b вручну в наборі", f.text, "фтв.щк ")
 (c, f) = fresh(.uk); type(c, f, "слово 5 ", as: uk); ss(c, f); expect("К30 цифру ⇧⇧ не чіпає", f.text, "слово 5 ")
