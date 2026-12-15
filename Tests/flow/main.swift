@@ -4,14 +4,22 @@ import InputMethodKit
 
 final class Field: NSObject, IMKTextInput {
     var text = "", marked = ""
+    // glue: модель Ghostty + Claude Code. Усе, що вставлено під час keyDown, іде в pty одним шматком із самою клавішею,
+    // а шматок, де стирання змішане з текстом, Claude Code відпрацьовує без стирань: обидва варіанти слова злипаються.
+    var glue = false, inKey = false, chunk = ""
+    func apply(_ str: String) { for ch in str { if ch == "\u{7f}" { if !text.isEmpty { text.removeLast() } } else { text.append(ch) } } }
+    func feed(_ str: String) {
+        if glue && str.contains("\u{7f}") && str.contains(where: { $0 != "\u{7f}" }) { apply(str.filter { $0 != "\u{7f}" }) } else { apply(str) }
+    }
+    func put(_ str: String) { if glue && inKey { chunk += str } else { feed(str) } }
     func insertText(_ s: Any!, replacementRange r: NSRange) {
         let str = (s as? NSAttributedString)?.string ?? (s as? String) ?? ""
         marked = ""
         if r.location != NSNotFound { let ns = text as NSString; text = ns.replacingCharacters(in: r, with: str); return }
-        for ch in str { if ch == "\u{7f}" { if !text.isEmpty { text.removeLast() } } else { text.append(ch) } }
+        put(str.replacingOccurrences(of: "\r", with: "⏎"))
     }
     func unhandled(_ kc: UInt16) {
-        switch kc { case 49: text += " "; case 51: if !text.isEmpty { text.removeLast() }; case 36: text += "⏎"; default: break }
+        switch kc { case 49: put(" "); case 51: put("\u{7f}"); case 36: put("⏎"); default: break }
     }
     func setMarkedText(_ s: Any!, selectionRange: NSRange, replacementRange: NSRange) { marked = (s as? NSAttributedString)?.string ?? (s as? String) ?? "" }
     func selectedRange() -> NSRange { NSRange(location: (text as NSString).length, length: 0) }
@@ -40,6 +48,20 @@ func key(_ kc: UInt16, shift: Bool = false) -> NSEvent {
 func press(_ c: InputController, _ f: Field, _ kc: UInt16, shift: Bool = false) {
     if !c.handle(key(kc, shift: shift), client: f) { f.unhandled(kc) }
     c.outbox.flush(f)
+}
+// швидкий набір у терміналі: клавіша кожні 5 мс, черга виводу живе своїм таймером
+func pressFast(_ c: InputController, _ f: Field, _ kc: UInt16, shift: Bool = false) {
+    f.inKey = true
+    if !c.handle(key(kc, shift: shift), client: f) { f.unhandled(kc) }
+    f.inKey = false; f.feed(f.chunk); f.chunk = ""
+    RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+}
+func typeFast(_ c: InputController, _ f: Field, _ text: String, as lay: Layout) {
+    for ch in text {
+        if ch == " " { pressFast(c, f, 49); continue }
+        guard let k = lay.keys(for: String(ch))?.first else { fatalError("нема клавіші для \(ch)") }
+        pressFast(c, f, k.kc, shift: k.shift)
+    }
 }
 func shiftTap(_ c: InputController, _ f: Field) {
     for flags: NSEvent.ModifierFlags in [.shift, []] {
@@ -161,13 +183,33 @@ expect("слеш подвійним Shift", f.text, "/help ")
 expect("слеш разом зі словом", f.text, "/help ")
 (c, f) = fresh(.en); type(c, f, "/", as: en); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
 expect("туди-назад символ", f.text, "/ ")
-// 12. Символ без Shift лишається як набраний, і слово за ним перекладається як раніше
-(c, f) = fresh(.uk); type(c, f, "\"", as: uk); type(c, f, "jira ", as: en)
-expect("лапка перед терміном", f.text, "\"jira ")
+// 12. Символ, приліплений до терміна, перекладається разом зі словом: "Фтвкшн → @amber, .дщпшт → /login
+(c, f) = fresh(.uk); type(c, f, "\"", as: uk); type(c, f, "amber ", as: en)
+expect("собачка разом зі словом", f.text, "@amber ")
+(c, f) = fresh(.uk); type(c, f, ".", as: uk); type(c, f, "login ", as: en)
+expect("слеш разом зі словом", f.text, "/login ")
+// лапки з двох боків лишаються лапками, розділові після терміна українські
+(c, f) = fresh(.uk); type(c, f, "\"", as: uk); type(c, f, "jira", as: en); type(c, f, "\" ", as: uk)
+expect("термін у лапках", f.text, "\"jira\" ")
+(c, f) = fresh(.uk); type(c, f, "jira", as: en); type(c, f, ", ", as: uk)
+expect("кома після терміна", f.text, "jira, ")
+// 13. Слово не переклалось, пробіл уже стоїть: подвійний Shift перекладає його без стирання пробілу
+(c, f) = fresh(.uk); type(c, f, "qzv ", as: en); shiftTap(c, f); shiftTap(c, f)
+expect("Shift після пробілу", f.text, "qzv ")
+expect("без винятків", Shared.s.decider.ignore.isEmpty ? "нема" : "є", "нема")
 (c, f) = fresh(.uk); type(c, f, "\" 5", as: uk); press(c, f, 49)
 expect("символ і цифра", f.text, "\" 5 ")
 // 10. Термін і назад в українську в одному реченні
 (c, f) = fresh(.uk); type(c, f, "залий ", as: uk); type(c, f, "hotfix ", as: en); type(c, f, "на прод ", as: uk)
 expect("туди й назад", f.text, "залий hotfix на прод ")
+}
+// 14. Термінал, швидкий набір: виправлення не злипається з наступними клавішами
+TERM = true
+for (name, mode, words, lay, want) in [("укр терміни підряд", Lang.uk, "jira pr deploy hotfix ", en, "jira pr deploy hotfix "),
+                                       ("забув перемкнути", Lang.en, "привіт треба деплой зараз ", uk, "привіт треба деплой зараз ")] {
+    var (c, f) = fresh(mode); c.outbox.hold = false; f.glue = true
+    typeFast(c, f, words, as: lay)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    expect("швидко: " + name, f.text, want)
 }
 exit(fails == 0 ? 0 : 1)
