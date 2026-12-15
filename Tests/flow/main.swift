@@ -23,7 +23,8 @@ final class Field: NSObject, IMKTextInput {
     }
     func setMarkedText(_ s: Any!, selectionRange: NSRange, replacementRange: NSRange) { marked = (s as? NSAttributedString)?.string ?? (s as? String) ?? "" }
     var cursor: Int? = nil // клік: курсор не в кінці
-    func selectedRange() -> NSRange { NSRange(location: cursor ?? (text as NSString).length, length: 0) }
+    var selLen = 0, hideText = false // виділення; апка, що не віддає текст
+    func selectedRange() -> NSRange { NSRange(location: cursor ?? (text as NSString).length, length: selLen) }
     func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
     func attributedSubstring(from range: NSRange) -> NSAttributedString! { nil }
     func length() -> Int { (text as NSString).length }
@@ -37,7 +38,7 @@ final class Field: NSObject, IMKTextInput {
     func windowLevel() -> CGWindowLevel { 0 }
     func supportsProperty(_ p: TSMDocumentPropertyTag) -> Bool { false }
     func uniqueClientIdentifierString() -> String! { "t" }
-    func string(from range: NSRange, actualRange: NSRangePointer!) -> String! { (text as NSString).substring(with: range) }
+    func string(from range: NSRange, actualRange: NSRangePointer!) -> String! { hideText ? nil : (text as NSString).substring(with: range) }
     func firstRect(forCharacterRange aRange: NSRange, actualRange: NSRangePointer!) -> NSRect { .zero }
 }
 
@@ -275,6 +276,14 @@ if !TERM { // у терміналі клік не видно: це межа мо
 expect("К34 після перекинутого символу літери і ⇧⇧", f.text, "прибрати/ab ")
 (c, f) = fresh(.en); type(c, f, "word ", as: en); bs(c, f); press(c, f, 123); type(c, f, "/", as: en)
 expect("К35 після стрілки слеш лишається слешем", f.text + f.marked, "word/")
+(c, f) = fresh(.uk); type(c, f, "5. ", as: uk); ss(c, f); expect("К36 символ після цифри перекидається", f.text, "5/ ")
+(c, f) = fresh(.uk); type(c, f, "слово раз два три чотири пять шість сім вісім девять ", as: uk); bs(c, f, 48); ss(c, f)
+expect("К37 стер довгий хвіст, стою на слові", f.text, "ckjdj")
+(c, f) = fresh(.en); type(c, f, "/ab", as: en); ss(c, f); press(c, f, 49); expect("К38 слеш перед словом лишається, перекидається слово", f.text, "/фи ")
+if !TERM {
+(c, f) = fresh(.uk); type(c, f, "слово ", as: uk); f.selLen = 2; ss(c, f); expect("К39 виділення: текст не чіпаю, лише мова", "\(f.text)|\(Shared.s.mode)", "слово |en")
+(c, f) = fresh(.uk); type(c, f, "слово ", as: uk); f.hideText = true; ss(c, f); expect("К40 апка не віддає текст: довіряю памʼяті", f.text, "ckjdj ")
+}
 (c, f) = fresh(.uk); type(c, f, "MX-123 ", as: en); expect("К28 MX-123 сама не чіпаю", f.text, "MX-123 ")
 (c, f) = fresh(.en); type(c, f, "and/or", as: en); ss(c, f); press(c, f, 49); expect("К29 a/b вручну в наборі", f.text, "фтв.щк ")
 (c, f) = fresh(.uk); type(c, f, "слово 5 ", as: uk); ss(c, f); expect("К30 цифру ⇧⇧ не чіпає", f.text, "слово 5 ")

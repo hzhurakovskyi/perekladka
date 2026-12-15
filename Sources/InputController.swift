@@ -176,8 +176,9 @@ final class InputController: IMKInputController {
     func push(_ p: Piece) {
         if p.kind == .symbol, let l = trail.last, l.kind == .symbol, l.showingAlt == p.showingAlt {
             trail[trail.count - 1].keys += p.keys; trail[trail.count - 1].orig += p.orig; trail[trail.count - 1].alt += p.alt
+            trail[trail.count - 1].flippable = trail[trail.count - 1].orig != trail[trail.count - 1].alt
         } else { trail.append(p) }
-        if trail.count > 8 { trail.removeFirst(trail.count - 8) }
+        if trail.count > 200 { trail.removeFirst(trail.count - 200) }
     }
     func forgetTrail() { trail = []; glue = nil; wordEnd = 0 }
 
@@ -263,7 +264,7 @@ final class InputController: IMKInputController {
     // символ, перекинутий ⇧⇧, і за ним літера: символ готовий (він уже на екрані чи йде в поле), слово починається своєю мовою
     @discardableResult
     func closeFlippedSymbol(before k: KeyStroke) -> Piece? {
-        guard isWord(k), !buf.isEmpty, bufLang != nil, !buf.contains(where: isWord) else { return nil }
+        guard isWord(k), !buf.isEmpty, !buf.contains(where: isWord), bufLang != nil || ["@", "/"].contains(sh.layout(cur).text(buf)) else { return nil }
         let p = symbolPiece(buf, lang: cur)
         resetBuf(); push(p)
         return p
