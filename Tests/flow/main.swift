@@ -194,17 +194,21 @@ expect("туди-назад символ", f.text, "/ ")
 expect("собачка разом зі словом", f.text, "@amber ")
 (c, f) = fresh(.uk); type(c, f, ".", as: uk); type(c, f, "login ", as: en)
 expect("слеш разом зі словом", f.text, "/login ")
-// 12а. Звичайна апка (Jira, Chat): @ іде в поле одразу, щоб відкрилась підказка імен
-(c, f) = fresh(.en); type(c, f, "@", as: en)
-expect("собачка одразу в полі", f.text + "|" + f.marked, "@|")
-// 12б. Jira: " в укр розкладці, подвійний Shift дає @ одразу в полі, без лапки поруч
+// 12а. Звичайна апка (Jira, Chat): @ висить, поки не почнеш імʼя, тоді йде в поле і Jira відкриває список
+(c, f) = fresh(.en); type(c, f, "@", as: en); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); type(c, f, "a", as: en)
+expect("@ туди-назад і в поле на першій літері", TERM ? f.text : f.text + "|" + f.marked, TERM ? "@a" : "@|a")
+// 12б. " в укр розкладці: подвійний Shift перемикає скільки завгодно разів
 (c, f) = fresh(.uk); type(c, f, "\"", as: uk); shiftTap(c, f); shiftTap(c, f)
-expect("лапка → @ у полі", f.text + "|" + f.marked, "@|")
-// лапки з двох боків лишаються лапками, розділові після терміна українські
-(c, f) = fresh(.uk); type(c, f, "\"", as: uk); type(c, f, "jira", as: en); type(c, f, "\" ", as: uk)
-expect("термін у лапках", f.text, "\"jira\" ")
-(c, f) = fresh(.uk); type(c, f, "jira", as: en); type(c, f, ", ", as: uk)
-expect("кома після терміна", f.text, "jira, ")
+expect("лапка → @", TERM ? f.text : f.marked, "@")
+shiftTap(c, f); shiftTap(c, f)
+expect("@ → лапка", TERM ? f.text : f.marked, "\"")
+shiftTap(c, f); shiftTap(c, f)
+expect("лапка → @ втретє", TERM ? f.text : f.marked, "@")
+// 12в. Слово посеред набору і після пробілу теж перемикається туди-назад багато разів
+(c, f) = fresh(.uk); type(c, f, "ошкф", as: uk); for _ in 0..<3 { shiftTap(c, f); shiftTap(c, f) }; press(c, f, 49)
+expect("слово тричі", f.text, "jira ")
+(c, f) = fresh(.uk); type(c, f, "qzv ", as: en); for _ in 0..<3 { shiftTap(c, f); shiftTap(c, f) }
+expect("після пробілу тричі", f.text, "qzv ")
 // 13. Слово не переклалось, пробіл уже стоїть: подвійний Shift перекладає його без стирання пробілу
 (c, f) = fresh(.uk); type(c, f, "qzv ", as: en); shiftTap(c, f); shiftTap(c, f)
 expect("Shift після пробілу", f.text, "qzv ")
