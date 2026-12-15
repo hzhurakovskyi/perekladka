@@ -226,6 +226,14 @@ expect("jira⌫s не стає jiraі", f.text, "jiras ")
 expect("виняток csv⌫s", f.text, "csvs ")
 (c, f) = fresh(.uk); type(c, f, "ab ", as: en); for _ in 0..<3 { press(c, f, 51) }; type(c, f, "jira ", as: en)
 expect("стерла слово цілком: нове вирішую як завжди", f.text, "jira ")
+// 16. Символ у кінці слова: подвійний Shift перекидає тільки символ, слово і мова лишаються
+(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); shiftTap(c, f); shiftTap(c, f); press(c, f, 49); type(c, f, "далі ", as: uk)
+expect("прибрати. → прибрати/", f.text, "прибрати/ далі ")
+(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
+expect("символ туди-назад", f.text, "прибрати. ")
+// 17. Слеш, перекинутий подвійним Shift, і крапка після нього: «/.», а не «//»
+(c, f) = fresh(.uk); type(c, f, "тут ", as: uk); type(c, f, ".", as: uk); shiftTap(c, f); shiftTap(c, f); type(c, f, ". ", as: uk)
+expect("слеш і крапка", f.text, "тут /. ")
 // 10. Термін і назад в українську в одному реченні
 (c, f) = fresh(.uk); type(c, f, "залий ", as: uk); type(c, f, "hotfix ", as: en); type(c, f, "на прод ", as: uk)
 expect("туди й назад", f.text, "залий hotfix на прод ")

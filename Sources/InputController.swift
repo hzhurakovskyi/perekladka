@@ -113,6 +113,15 @@ final class InputController: IMKInputController {
     // Літери, дописані туди, це продовження того слова: окремо його шматок не перекладаю («jira⌫s» не стає «jiraі»).
     var tail = 0
     func startsGlued() -> Bool { buf.isEmpty && tail > 0 && wordEnd != 1 }
+    // символ у кінці слова, перекинутий подвійним Shift («прибрати.» → «прибрати/»): мова слова лишається, після символу повертаю її
+    var restoreMode: Lang?
+    func restore() { if let m = restoreMode { sh.mode = m; restoreMode = nil } }
+    func isWord(_ k: KeyStroke) -> Bool { sh.en.isWordKey(k.kc) || sh.uk.isWordKey(k.kc) }
+    // скільки символів стоїть у буфері після останньої літери слова (0, якщо літер нема чи символів у кінці нема)
+    func symbolTail() -> Int {
+        guard let last = buf.lastIndex(where: isWord) else { return 0 }
+        return buf.count - 1 - last
+    }
 
     // слово, стертий пробіл і клавіша «/» в англійській: це крапка
     func slashAsDot(_ k: KeyStroke) -> Bool { wordEnd == 2 && buf.isEmpty && k.kc == 44 && !k.shift && sh.mode == .en }
@@ -174,7 +183,7 @@ final class InputController: IMKInputController {
     }
 
     func handleTerm(_ kc: UInt16, _ f: NSEvent.ModifierFlags, _ c: IMKTextInput) -> Bool {
-        if !f.intersection([.command, .control, .option]).isEmpty { outbox.flush(c); buf = []; lastFix = nil; tail = 0; return false }
+        if !f.intersection([.command, .control, .option]).isEmpty { outbox.flush(c); buf = []; restore(); lastFix = nil; tail = 0; return false }
         switch kc {
         case 51: // backspace
             let consumed = passRaw(c, kc)
@@ -190,17 +199,18 @@ final class InputController: IMKInputController {
             wordEnd = 0
             tail = kc == 49 ? buf.count : 0
             guard !buf.isEmpty else { return consumed }
+            defer { restore() }
             if kc == 49 { wordEnd = 1 }
             let keys = buf; buf = []
             let wasForced = forced; forced = false
-            if kc == 49 && wasForced { lastFix = plainFix(keys, from: sh.mode, trailing: true) }
-            if kc != 49 || wasForced { return consumed } // Enter і Tab не чіпаю: перенос і відправка важливіші
             let from = sh.mode, to: Lang = from == .en ? .uk : .en
+            defer { // слово лишилось англійським і закінчилось на «/»: це крапка («/» і крапка після нього теж: «/.», а не «//»)
+                if kc == 49, sh.mode == .en, from == .en, lastFix?.showingAlt != true, endsWithSlashKey(keys) { retype(c, erase: 2, ". ") }
+            }
+            if kc == 49 && wasForced { lastFix = plainFix(keys, from: from, trailing: true) }
+            if kc != 49 || wasForced { return consumed } // Enter і Tab не чіпаю: перенос і відправка важливіші
             let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, altText(keys, from: from, to: to))
             let tainted = isTainted(keys)
-            defer { // слово лишилось англійським і закінчилось на «/»: це крапка
-                if sh.mode == .en, from == .en, lastFix?.showingAlt != true, endsWithSlashKey(keys) { retype(c, erase: 2, ". ") }
-            }
             if !tainted, autoOn(c) && sh.decider.ignoredFix(typed: typed, alt: alt, from: from, to: to) {
                 // слово у винятках: лишаю як є, але подвійний Shift перекладе його і прибере виняток
                 lastFix = Fix(alt: alt, orig: typed, word: Decider.core(typed) ?? typed.lowercased(), from: from, to: to, trailing: true, showingAlt: false)
@@ -218,7 +228,7 @@ final class InputController: IMKInputController {
         default: break
         }
         lastFix = nil
-        guard kc <= 50 else { outbox.flush(c); buf = []; tail = 0; return false } // стрілка не має обігнати недописане стирання
+        guard kc <= 50 else { outbox.flush(c); buf = []; restore(); tail = 0; return false } // стрілка не має обігнати недописане стирання
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
         if slashAsDot(k) { wordEnd = 0; tail = 0; emit(c, "."); return true }
         let glued = startsGlued() && (sh.en.isWordKey(kc) || sh.uk.isWordKey(kc))
@@ -229,6 +239,7 @@ final class InputController: IMKInputController {
         } else if !buf.isEmpty {
             // кома, дужка, цифра одразу після слова: слово закінчилось, вирішую його так само, як на пробілі
             let keys = buf; buf = []
+            defer { restore() }
             let wasForced = forced; forced = false
             let from = sh.mode, to: Lang = from == .en ? .uk : .en
             let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, altText(keys, from: from, to: to, closing: k))
@@ -248,6 +259,11 @@ final class InputController: IMKInputController {
 
     func flipTerm(_ c: IMKTextInput) {
         if buf.isEmpty, let r = toggleFix() { retype(c, erase: r.oldLen, r.text); return }
+        let n = symbolTail()
+        if n > 0 { // слово з символом у кінці: слово на екрані лишаю, перекидаю тільки символ
+            buf = Array(buf.suffix(n))
+            restoreMode = restoreMode ?? sh.mode
+        }
         sh.mode = sh.mode == .en ? .uk : .en
         lastFix = nil
         guard !buf.isEmpty else { return }
@@ -352,6 +368,7 @@ final class InputController: IMKInputController {
         }
         c.insertText(out, replacementRange: NSRange(location: NSNotFound, length: 0))
         buf = []; forced = false
+        restore()
         return out
     }
 
@@ -367,6 +384,13 @@ final class InputController: IMKInputController {
             guard sel.location != NSNotFound, let r = toggleFix(), sel.location >= r.oldLen else { lastFix = nil; return }
             c.insertText(r.text, replacementRange: NSRange(location: sel.location - r.oldLen, length: r.oldLen))
             return
+        }
+        let n = symbolTail()
+        if n > 0 { // слово з символом у кінці: слово лишаю, як є, перекидаю тільки символ
+            let symbols = Array(buf.suffix(n)); buf.removeLast(n)
+            commitWord(c)
+            buf = symbols
+            restoreMode = restoreMode ?? sh.mode
         }
         sh.mode = sh.mode == .en ? .uk : .en
         lastFix = nil
@@ -456,7 +480,7 @@ final class InputController: IMKInputController {
            buf.allSatisfy({ !sh.en.isWordKey($0.kc) && !sh.uk.isWordKey($0.kc) }),
            ["@", "/"].contains(sh.layout(sh.mode).text(buf)) {
             c.insertText(sh.layout(sh.mode).text(buf), replacementRange: NSRange(location: NSNotFound, length: 0))
-            buf = []; forced = false
+            buf = []; forced = false; restore()
         }
         if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
             if glued { forced = true }
