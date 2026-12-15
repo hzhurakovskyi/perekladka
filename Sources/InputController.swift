@@ -187,6 +187,7 @@ final class InputController: IMKInputController {
             if kc == 49 { wordEnd = 1 }
             let keys = buf; buf = []
             let wasForced = forced; forced = false
+            if kc == 49 && wasForced { lastFix = plainFix(keys, from: sh.mode, trailing: true) }
             if kc != 49 || wasForced { return consumed } // Enter і Tab не чіпаю: перенос і відправка важливіші
             let from = sh.mode, to: Lang = from == .en ? .uk : .en
             let typed = sh.layout(from).text(keys), alt = dotFix(keys, to, altText(keys, from: from, to: to))
@@ -438,7 +439,16 @@ final class InputController: IMKInputController {
         let k = KeyStroke(kc: kc, shift: f.contains(.shift), caps: f.contains(.capsLock))
         if slashAsDot(k) { wordEnd = 0; c.insertText(".", replacementRange: NSRange(location: NSNotFound, length: 0)); return true }
         wordEnd = 0
-        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) || buf.isEmpty && isFlippableSymbol(k) {
+        // символ на початку слова (@, /) у звичайній апці одразу йде в поле: Jira, Slack, Chat відкривають підказку на самій клавіші,
+        // а підкреслений символ вони не бачать. Перекинути його можна подвійним Shift одразу після.
+        if buf.isEmpty && !sh.en.isWordKey(kc) && !sh.uk.isWordKey(kc) && isFlippableSymbol(k) {
+            let other: Lang = sh.mode == .en ? .uk : .en
+            let sym = sh.layout(sh.mode).char(k)
+            c.insertText(sym, replacementRange: NSRange(location: NSNotFound, length: 0))
+            lastFix = Fix(alt: sh.layout(other).char(k), orig: sym, word: "", from: sh.mode, to: other, trailing: false, showingAlt: false, auto: false)
+            return true
+        }
+        if sh.en.isWordKey(kc) || sh.uk.isWordKey(kc) || !buf.isEmpty && !isBoundarySymbol(k) {
             buf.append(k)
             showMarked(c)
             return true

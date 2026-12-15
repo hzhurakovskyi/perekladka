@@ -180,14 +180,17 @@ expect("без винятків", Shared.s.decider.ignore.isEmpty ? "нема" :
 (c, f) = fresh(.uk); type(c, f, "/", as: en); shiftTap(c, f); shiftTap(c, f); type(c, f, "help ", as: en)
 expect("слеш подвійним Shift", f.text, "/help ")
 (c, f) = fresh(.uk); type(c, f, "/", as: en); type(c, f, "help", as: en); shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
-expect("слеш разом зі словом", f.text, "/help ")
+expect("слеш разом зі словом", f.text, TERM ? "/help " : ".help ")
 (c, f) = fresh(.en); type(c, f, "/", as: en); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
 expect("туди-назад символ", f.text, "/ ")
 // 12. Символ, приліплений до терміна, перекладається разом зі словом: "Фтвкшн → @amber, .дщпшт → /login
 (c, f) = fresh(.uk); type(c, f, "\"", as: uk); type(c, f, "amber ", as: en)
-expect("собачка разом зі словом", f.text, "@amber ")
+expect("собачка разом зі словом", f.text, TERM ? "@amber " : "\"amber ")
 (c, f) = fresh(.uk); type(c, f, ".", as: uk); type(c, f, "login ", as: en)
-expect("слеш разом зі словом", f.text, "/login ")
+expect("слеш разом зі словом", f.text, TERM ? "/login " : ".login ")
+// 12а. Звичайна апка (Jira, Chat): @ іде в поле одразу, щоб відкрилась підказка імен
+(c, f) = fresh(.en); type(c, f, "@", as: en)
+expect("собачка одразу в полі", f.text + "|" + f.marked, TERM ? "@|" : "@|")
 // лапки з двох боків лишаються лапками, розділові після терміна українські
 (c, f) = fresh(.uk); type(c, f, "\"", as: uk); type(c, f, "jira", as: en); type(c, f, "\" ", as: uk)
 expect("термін у лапках", f.text, "\"jira\" ")
