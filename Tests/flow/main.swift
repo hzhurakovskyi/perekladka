@@ -95,8 +95,12 @@ func fresh(_ mode: Lang) -> (InputController, Field) {
     return (c, f)
 }
 
-for t in [false, true] {
-    TERM = t; print(t ? "--- термінал" : "--- звичайна апка")
+for (t, ukl) in [(false, UK_ID), (true, UK_ID), (false, "com.apple.keylayout.Ukrainian"), (true, "com.apple.keylayout.Ukrainian")] {
+    TERM = t; Shared.s.setUkLayout(ukl); print((t ? "--- термінал" : "--- звичайна апка") + " · " + ukl)
+    let PC = ukl == UK_ID
+    func E(_ s: String) -> String { en.text(uk.keys(for: s)!) }   // укр слово, набране в англ розкладці
+    func U(_ s: String) -> String { uk.text(en.keys(for: s)!) }   // англ слово, набране в укр розкладці
+    let D = en.char(uk.keys(for: ".")![0])                        // що дає укр крапка в англ розкладці: «/» у PC, «&» в Ukrainian
 // 1. Пише українською, термін англійською без перемикання (пальці в укр розкладці набирають jira як "огкф")
 var (c, f) = fresh(.uk)
 type(c, f, "глянь ", as: uk); type(c, f, "jira ", as: en); type(c, f, "pr ", as: en); type(c, f, "будь ласка ", as: uk)
@@ -118,7 +122,7 @@ expect("під час набору", TERM ? f.text : f.marked, "при")
 expect("відкат подвійним Shift", f.text, "ошкф ")
 // 6б. Backspace після виправлення стирає пробіл, і можна ставити крапку
 (c, f) = fresh(.uk); type(c, f, "глянь ", as: uk); type(c, f, "jira ", as: en); press(c, f, 51); press(c, f, 44)
-expect("пробіл геть, крапка", f.text, "глянь jira.")
+if PC { expect("пробіл геть, крапка", f.text, "глянь jira.") }
 // 6в. Стер пробіл і тоді передумав: подвійний Shift усе ще відкочує
 (c, f) = fresh(.uk); type(c, f, "jira ", as: en); press(c, f, 51); shiftTap(c, f); shiftTap(c, f)
 expect("відкат після стертого пробілу", f.text, "ошкф")
@@ -141,7 +145,7 @@ expect("і прибирає його", Shared.s.decider.ignore.contains("ошк�
 (c, f) = fresh(.uk); Shared.s.decider.ignore = ["ошкф"]; type(c, f, "jira", as: en); shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
 expect("виняток вручну до пробілу", f.text, "jira ")
 // 6е3. Виняток після пробілу в англ режимі (укр слово, набране латиницею)
-(c, f) = fresh(.en); Shared.s.decider.ignore = ["ghbdsn"]; type(c, f, "привіт ", as: uk); shiftTap(c, f); shiftTap(c, f)
+(c, f) = fresh(.en); Shared.s.decider.ignore = [en.text(uk.keys(for: "привіт")!)]; type(c, f, "привіт ", as: uk); shiftTap(c, f); shiftTap(c, f)
 expect("виняток вручну після пробілу", f.text, "привіт ")
 // 6ж. Кома одразу після слова в чужій розкладці (норм, набране як yjhv?)
 (c, f) = fresh(.en); type(c, f, "норм, ", as: uk)
@@ -170,7 +174,7 @@ expect("останнє виправлення", Shared.s.recent.first.map { "\($
 Shared.s.setUkLayout("com.apple.keylayout.Ukrainian")
 (c, f) = fresh(.en); type(c, f, "привіт ", as: Shared.s.uk)
 expect("розкладка Ukrainian", f.text, "привіт ")
-Shared.s.setUkLayout(UK_ID)
+Shared.s.setUkLayout(ukl)
 // 7. Подвійний Shift перекидає поточне слово
 (c, f) = fresh(.uk); type(c, f, "xyz", as: en)  // у режимі uk показується як кирилиця
 shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
@@ -195,7 +199,7 @@ expect("туди-назад символ", f.text, "/ ")
 (c, f) = fresh(.uk); type(c, f, "\"", as: uk); type(c, f, "amber ", as: en)
 expect("собачка разом зі словом", f.text, "@amber ")
 (c, f) = fresh(.uk); type(c, f, ".", as: uk); type(c, f, "login ", as: en)
-expect("слеш разом зі словом", f.text, "/login ")
+expect("слеш разом зі словом", f.text, D + "login ")
 // 12а. Звичайна апка (Jira, Chat): @ висить, поки не почнеш імʼя, тоді йде в поле і Jira відкриває список
 (c, f) = fresh(.en); type(c, f, "@", as: en); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); type(c, f, "a", as: en)
 expect("@ туди-назад і в поле на першій літері", TERM ? f.text : f.text + "|" + f.marked, TERM ? "@a" : "@|a")
@@ -230,38 +234,38 @@ expect("виняток csv⌫s", f.text, "csvs ")
 expect("стерла слово цілком: нове вирішую як завжди", f.text, "jira ")
 // 16. Символ у кінці слова: подвійний Shift перекидає тільки символ, слово і мова лишаються
 (c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); shiftTap(c, f); shiftTap(c, f); press(c, f, 49); type(c, f, "далі ", as: uk)
-expect("прибрати. → прибрати/", f.text, "прибрати/ далі ")
+expect("прибрати. → прибрати/", f.text, "прибрати" + D + " далі ")
 (c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); shiftTap(c, f); press(c, f, 49)
 expect("символ туди-назад", f.text, "прибрати. ")
 // 17. Слеш, перекинутий подвійним Shift, і крапка після нього: «/.», а не «//»
 (c, f) = fresh(.uk); type(c, f, "тут ", as: uk); type(c, f, ".", as: uk); shiftTap(c, f); shiftTap(c, f); type(c, f, ". ", as: uk)
-expect("слеш і крапка", f.text, "тут /. ")
+expect("слеш і крапка", f.text, "тут " + D + ". ")
 // ---- Кейси з Tests/CASES.md: ⇧⇧ перекидає те, що стоїть прямо перед курсором
 func ss(_ c: InputController, _ f: Field) { shiftTap(c, f); shiftTap(c, f) }
 func bs(_ c: InputController, _ f: Field, _ n: Int = 1) { for _ in 0..<n { press(c, f, 51) } }
 func ign(_ w: String) -> String { Shared.s.decider.ignore.contains(w) ? "є" : "нема" }
 (c, f) = fresh(.uk); type(c, f, "jira ", as: en); expect("К1 автопереклад", f.text, "jira ")
 (c, f) = fresh(.uk); type(c, f, "xyz", as: en); ss(c, f); press(c, f, 49); expect("К2 слово в наборі", f.text, "xyz ")
-(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); expect("К3 лише символ", f.text + f.marked, "прибрати/")
+(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); expect("К3 лише символ", f.text + f.marked, "прибрати" + D)
 (c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); ss(c, f); press(c, f, 49); expect("К4 символ туди-назад", f.text, "прибрати. ")
-(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); press(c, f, 49); type(c, f, "далі ", as: uk); expect("К5 мова лишилась", f.text, "прибрати/ далі ")
+(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); press(c, f, 49); type(c, f, "далі ", as: uk); expect("К5 мова лишилась", f.text, "прибрати" + D + " далі ")
 (c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); press(c, f, 49); ss(c, f); expect("К6 після пробілу перекидається символ", f.text, "прибрати. ")
-(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); bs(c, f); ss(c, f); press(c, f, 49); expect("К7 стер символ у наборі", f.text, "ghb,hfnb ")
-(c, f) = fresh(.uk); type(c, f, "прибрати. ", as: uk); bs(c, f, 2); ss(c, f); expect("К8 стер пробіл і символ, стою на слові", f.text, "ghb,hfnb")
-(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); press(c, f, 49); bs(c, f, 2); ss(c, f); expect("К9 після перекинутого символу", f.text, "ghb,hfnb")
-(c, f) = fresh(.uk); type(c, f, "слово ", as: uk); ss(c, f); expect("К10 звичайне слово", f.text, "ckjdj "); expect("К10 без винятку", ign("слово"), "нема")
+(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); bs(c, f); ss(c, f); press(c, f, 49); expect("К7 стер символ у наборі", f.text, E("прибрати") + " ")
+(c, f) = fresh(.uk); type(c, f, "прибрати. ", as: uk); bs(c, f, 2); ss(c, f); expect("К8 стер пробіл і символ, стою на слові", f.text, E("прибрати"))
+(c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); press(c, f, 49); bs(c, f, 2); ss(c, f); expect("К9 після перекинутого символу", f.text, E("прибрати"))
+(c, f) = fresh(.uk); type(c, f, "слово ", as: uk); ss(c, f); expect("К10 звичайне слово", f.text, E("слово") + " "); expect("К10 без винятку", ign("слово"), "нема")
 (c, f) = fresh(.uk); type(c, f, "jira ", as: en); ss(c, f); expect("К11 відкат", f.text, "ошкф "); expect("К11 виняток", ign("ошкф"), "є")
 ss(c, f); expect("К12 назад", f.text, "jira "); expect("К12 виняток прибрано", ign("ошкф"), "нема")
 (c, f) = fresh(.uk); type(c, f, "jira ", as: en); bs(c, f); ss(c, f); expect("К13 відкат без пробілу", f.text, "ошкф")
 (c, f) = fresh(.uk); type(c, f, "jira ", as: en); bs(c, f); type(c, f, "s ", as: en); expect("К14 дописане", f.text, "jiras ")
-(c, f) = fresh(.uk); type(c, f, "jira ", as: en); bs(c, f); type(c, f, "s", as: en); ss(c, f); expect("К15 дописане слово цілим", f.text + f.marked, "ошкфі")
+(c, f) = fresh(.uk); type(c, f, "jira ", as: en); bs(c, f); type(c, f, "s", as: en); ss(c, f); expect("К15 дописане слово цілим", f.text + f.marked, U("jiras"))
 (c, f) = fresh(.uk); type(c, f, "ab ", as: en); bs(c, f, 3); type(c, f, "jira ", as: en); expect("К16 стер слово цілком", f.text, "jira ")
-(c, f) = fresh(.uk); type(c, f, ".", as: uk); ss(c, f); type(c, f, ". ", as: uk); expect("К17 слеш і крапка", f.text, "/. ")
-(c, f) = fresh(.uk); type(c, f, "слово5", as: uk); bs(c, f); ss(c, f); expect("К18 стер цифру", f.text + f.marked, "ckjdj")
+(c, f) = fresh(.uk); type(c, f, ".", as: uk); ss(c, f); type(c, f, ". ", as: uk); expect("К17 слеш і крапка", f.text, D + ". ")
+(c, f) = fresh(.uk); type(c, f, "слово5", as: uk); bs(c, f); ss(c, f); expect("К18 стер цифру", f.text + f.marked, E("слово"))
 (c, f) = fresh(.uk); type(c, f, "слово  ", as: uk); ss(c, f); expect("К19 два пробіли: лише мова", "\(f.text)|\(Shared.s.mode)", "слово  |en")
 (c, f) = fresh(.uk); type(c, f, "слово ", as: uk); ss(c, f); ss(c, f); press(c, f, 49); type(c, f, "далі ", as: uk); expect("К20 туди-назад і мова", f.text, "слово  далі ")
-(c, f) = fresh(.en); type(c, f, "привіт ", as: uk); ss(c, f); expect("К21 англ відкат", f.text, "ghbdsn "); expect("К21 виняток", ign("ghbdsn"), "є")
-(c, f) = fresh(.en); type(c, f, "привіт", as: uk); press(c, f, 44); ss(c, f); press(c, f, 49); expect("К22 англ режим, символ", f.text, "привіт. ")
+(c, f) = fresh(.en); type(c, f, "привіт ", as: uk); ss(c, f); expect("К21 англ відкат", f.text, E("привіт") + " "); expect("К21 виняток", ign(E("привіт")), "є")
+(c, f) = fresh(.en); type(c, f, "привіт", as: uk); press(c, f, 44); ss(c, f); press(c, f, 49); if PC { expect("К22 англ режим, символ", f.text, "привіт. ") }
 (c, f) = fresh(.uk); Shared.s.decider.ignore = ["ошкф"]; type(c, f, "jira ", as: en); ss(c, f); expect("К23 виняток перекладається", f.text, "jira "); expect("К23 виняток прибрано", ign("ошкф"), "нема")
 (c, f) = fresh(.uk); type(c, f, "@", as: en); ss(c, f); type(c, f, "amber ", as: en); expect("К24 собачка", f.text, "@amber ")
 (c, f) = fresh(.uk); type(c, f, "слово ", as: uk); press(c, f, 123); ss(c, f); expect("К25 після стрілки текст не чіпаю", f.text, "слово ")
@@ -270,22 +274,23 @@ expect("К26 дописане слово з символом", f.text, "jiras. "
 if !TERM { // у терміналі клік не видно: це межа моделі
 (c, f) = fresh(.uk); type(c, f, "слово інше ", as: uk); f.cursor = 6; ss(c, f); expect("К27 клік: чужий текст не чіпаю, лише мова", "\(f.text)|\(Shared.s.mode)", "слово інше |en")
 }
-(c, f) = fresh(.uk); type(c, f, "прибрати. ", as: uk); ss(c, f); expect("К32 крапка в кінці речення лишається, перекидається слово", f.text, "ghb,hfnb. ")
+(c, f) = fresh(.uk); type(c, f, "прибрати. ", as: uk); ss(c, f); expect("К32 крапка в кінці речення лишається, перекидається слово", f.text, E("прибрати") + ". ")
 (c, f) = fresh(.uk); type(c, f, "jira5 ", as: en); expect("К33 цифра після слова закриває його, як кома", f.text, "jira5 ")
 (c, f) = fresh(.uk); type(c, f, "прибрати.", as: uk); ss(c, f); type(c, f, "ab", as: en); ss(c, f); press(c, f, 49)
-expect("К34 після перекинутого символу літери і ⇧⇧", f.text, "прибрати/ab ")
+expect("К34 після перекинутого символу літери і ⇧⇧", f.text, "прибрати" + D + "ab ")
 (c, f) = fresh(.en); type(c, f, "word ", as: en); bs(c, f); press(c, f, 123); type(c, f, "/", as: en)
 expect("К35 після стрілки слеш лишається слешем", f.text + f.marked, "word/")
-(c, f) = fresh(.uk); type(c, f, "5. ", as: uk); ss(c, f); expect("К36 символ після цифри перекидається", f.text, "5/ ")
+(c, f) = fresh(.uk); type(c, f, "5. ", as: uk); ss(c, f); expect("К36 символ після цифри перекидається", f.text, "5" + D + " ")
 (c, f) = fresh(.uk); type(c, f, "слово раз два три чотири пять шість сім вісім девять ", as: uk); bs(c, f, 48); ss(c, f)
-expect("К37 стер довгий хвіст, стою на слові", f.text, "ckjdj")
-(c, f) = fresh(.en); type(c, f, "/ab", as: en); ss(c, f); press(c, f, 49); expect("К38 слеш перед словом лишається, перекидається слово", f.text, "/фи ")
+expect("К37 стер довгий хвіст, стою на слові", f.text, E("слово"))
+(c, f) = fresh(.en); type(c, f, "/ab", as: en); ss(c, f); press(c, f, 49); expect("К38 слеш перед словом лишається, перекидається слово", f.text, "/" + U("ab") + " ")
 if !TERM {
 (c, f) = fresh(.uk); type(c, f, "слово ", as: uk); f.selLen = 2; ss(c, f); expect("К39 виділення: текст не чіпаю, лише мова", "\(f.text)|\(Shared.s.mode)", "слово |en")
-(c, f) = fresh(.uk); type(c, f, "слово ", as: uk); f.hideText = true; ss(c, f); expect("К40 апка не віддає текст: довіряю памʼяті", f.text, "ckjdj ")
+(c, f) = fresh(.uk); type(c, f, "слово ", as: uk); f.hideText = true; ss(c, f); expect("К40 апка не віддає текст: довіряю памʼяті", f.text, E("слово") + " ")
 }
+(c, f) = fresh(.uk); type(c, f, "прибрати.. ", as: uk); bs(c, f, 2); ss(c, f); expect("К41 після стирання крапка речення лишається", f.text, E("прибрати") + ".")
 (c, f) = fresh(.uk); type(c, f, "MX-123 ", as: en); expect("К28 MX-123 сама не чіпаю", f.text, "MX-123 ")
-(c, f) = fresh(.en); type(c, f, "and/or", as: en); ss(c, f); press(c, f, 49); expect("К29 a/b вручну в наборі", f.text, "фтв.щк ")
+(c, f) = fresh(.en); type(c, f, "and/or", as: en); ss(c, f); press(c, f, 49); expect("К29 a/b вручну в наборі", f.text, U("and/or") + " ")
 (c, f) = fresh(.uk); type(c, f, "слово 5 ", as: uk); ss(c, f); expect("К30 цифру ⇧⇧ не чіпає", f.text, "слово 5 ")
 (c, f) = fresh(.uk); type(c, f, "jira", as: en); press(c, f, 48); ss(c, f); expect("К31 після Tab текст не чіпаю", f.text, TERM ? "ошкф" : "jira")
 // 10. Термін і назад в українську в одному реченні

@@ -132,10 +132,12 @@ final class InputController: IMKInputController {
     func isWord(_ k: KeyStroke) -> Bool { sh.en.isWordKey(k.kc) || sh.uk.isWordKey(k.kc) }
 
     // слово, стертий пробіл і клавіша «/» в англійській: це крапка
-    func slashAsDot(_ k: KeyStroke) -> Bool { wordEnd == 2 && buf.isEmpty && k.kc == 44 && !k.shift && sh.mode == .en }
+    func slashAsDot(_ k: KeyStroke) -> Bool { wordEnd == 2 && buf.isEmpty && isUkDot(k) && sh.mode == .en }
+    // клавіша, яка в укр розкладці дає крапку, а в англ щось інше («/» у Ukrainian – PC, «&» у Ukrainian)
+    func isUkDot(_ k: KeyStroke) -> Bool { sh.uk.char(k) == "." && sh.en.char(k) != "." }
 
     // клавіша, де в українській крапка, в англійській дає «/». У кінці слова це завжди крапка.
-    func endsWithSlashKey(_ keys: [KeyStroke]) -> Bool { keys.count > 1 && keys.last!.kc == 44 && !keys.last!.shift }
+    func endsWithSlashKey(_ keys: [KeyStroke]) -> Bool { keys.count > 1 && isUkDot(keys.last!) }
     // символ перед словом у буфері. Англійський термін в укр розкладці: символ набраний тими ж пальцями, що й слово,
     // тож іде разом із ним ("Фтвкшн → @Andriy, .дщпшт → /login). Лапка, яку слово закриває тим самим символом, лишається лапкою.
     // Українське слово в англ розкладці: символ як набраний.
@@ -152,7 +154,7 @@ final class InputController: IMKInputController {
     func isFlippableSymbol(_ k: KeyStroke) -> Bool { sh.en.char(k) != sh.uk.char(k) }
 
     func dotFix(_ keys: [KeyStroke], _ lang: Lang, _ text: String) -> String {
-        lang == .en && endsWithSlashKey(keys) && text.hasSuffix("/") ? String(text.dropLast()) + "." : text
+        lang == .en && endsWithSlashKey(keys) && text.last.map(String.init) == sh.en.char(keys.last!) ? String(text.dropLast()) + "." : text
     }
 
     // у слові є цифра чи символ усередині (MX-123, a/b): таке не перекладаю. Розділові на краях не рахуються.
@@ -245,7 +247,7 @@ final class InputController: IMKInputController {
         guard p.kind != .space, p.keys.count > 1, p.shown.count > 1 else { return }
         p.keys.removeLast()
         let lang = p.showingAlt ? p.to : p.from
-        p.orig = String(p.shown.dropLast()); p.alt = sh.layout(other(lang)).text(p.keys)
+        p.orig = String(p.shown.dropLast()); p.alt = dotFix(p.keys, other(lang), sh.layout(other(lang)).text(p.keys))
         p.from = lang; p.to = other(lang); p.showingAlt = false; p.auto = false
         if p.kind == .word { p.word = Decider.core(p.orig) ?? p.orig.lowercased() } else { p.flippable = p.orig != p.alt }
         trail.append(p)
@@ -573,6 +575,6 @@ final class InputController: IMKInputController {
     // символ, на якому слово закінчується в обох розкладках (цифри, дужки, лапки, тире)
     func isBoundarySymbol(_ k: KeyStroke) -> Bool {
         let a = sh.en.char(k), b = sh.uk.char(k)
-        return !(a.first?.isLetter ?? false) && !(b.first?.isLetter ?? false) && !"-'ʼ".contains(a) && a != "." && a != "/"
+        return !(a.first?.isLetter ?? false) && !(b.first?.isLetter ?? false) && !"-'ʼ".contains(a) && a != "." && a != "/" && b != "."
     }
 }
